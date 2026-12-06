@@ -12,9 +12,12 @@ pub fn home() -> PathBuf {
     home.join("Library/Application Support/kulube")
 }
 
-/// The Linux kernel machines boot: `KULUBE_KERNEL`, or `kernel/Image` under the home.
+/// The Linux kernel machines boot: `KULUBE_KERNEL`, else `kulube-kernel` beside this program (as a release archive
+/// unpacks), else `kernel/Image` under the home.
 pub fn kernel() -> Result<PathBuf> {
-    let path = std::env::var_os("KULUBE_KERNEL").map(PathBuf::from).unwrap_or_else(|| home().join("kernel/Image"));
+    let beside = std::env::current_exe().ok().map(|exe| exe.with_file_name("kulube-kernel")).filter(|p| p.is_file());
+    let path =
+        std::env::var_os("KULUBE_KERNEL").map(PathBuf::from).or(beside).unwrap_or_else(|| home().join("kernel/Image"));
     if !path.is_file() {
         bail!("no kernel at {} (set KULUBE_KERNEL)", path.display());
     }
