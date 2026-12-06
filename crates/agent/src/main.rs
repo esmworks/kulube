@@ -1,8 +1,13 @@
 //! The first process of a kulube virtual machine. The kernel starts it as PID 1: it mounts what Linux programs expect,
-//! then answers the host over vsock, which needs no network inside the machine.
+//! makes the machine's disk its root when it has one, and runs what the host asks for over vsock, which needs no
+//! network inside the machine.
 
 #[cfg(target_os = "linux")]
+mod exec;
+#[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "linux")]
+mod reaper;
 
 #[cfg(target_os = "linux")]
 fn main() {

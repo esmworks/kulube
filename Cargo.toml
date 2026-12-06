@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/agent", "apps/kulube"]
+members = ["crates/agent", "crates/protocol", "apps/kulube"]
 
 [workspace.package]
 version = "0.0.1"

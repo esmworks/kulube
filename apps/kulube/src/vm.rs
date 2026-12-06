@@ -9,11 +9,12 @@ use objc2::AllocAnyThread;
 use objc2::rc::Retained;
 use objc2_foundation::{NSArray, NSError, NSFileHandle, NSString, NSURL};
 use objc2_virtualization::{
-    VZEntropyDeviceConfiguration, VZFileHandleSerialPortAttachment, VZGenericPlatformConfiguration,
-    VZLinuxBootLoader, VZMemoryBalloonDeviceConfiguration, VZSerialPortConfiguration,
-    VZSocketDeviceConfiguration, VZVirtioConsoleDeviceSerialPortConfiguration,
-    VZVirtioEntropyDeviceConfiguration, VZVirtioSocketConnection, VZVirtioSocketDevice,
-    VZVirtioSocketDeviceConfiguration, VZVirtioTraditionalMemoryBalloonDeviceConfiguration,
+    VZDiskImageStorageDeviceAttachment, VZEntropyDeviceConfiguration, VZFileHandleSerialPortAttachment,
+    VZGenericPlatformConfiguration, VZLinuxBootLoader, VZMemoryBalloonDeviceConfiguration,
+    VZNATNetworkDeviceAttachment, VZNetworkDeviceConfiguration, VZSerialPortConfiguration, VZSocketDeviceConfiguration,
+    VZStorageDeviceConfiguration, VZVirtioBlockDeviceConfiguration, VZVirtioConsoleDeviceSerialPortConfiguration,
+    VZVirtioEntropyDeviceConfiguration, VZVirtioNetworkDeviceConfiguration, VZVirtioSocketConnection,
+    VZVirtioSocketDevice, VZVirtioSocketDeviceConfiguration, VZVirtioTraditionalMemoryBalloonDeviceConfiguration,
     VZVirtualMachine, VZVirtualMachineConfiguration,
 };
 use std::os::fd::{FromRawFd, OwnedFd};
@@ -41,6 +42,15 @@ pub struct Spec<'a> {
     pub command_line: &'a str,
     pub memory_mb: u64,
     pub cpus: usize,
+    /// Raw disk images, in order: the first is `/dev/vda` inside.
+    pub disks: &'a [Disk<'a>],
+    /// Whether the machine can reach the internet through the Mac (NAT; nothing reaches the machine from outside).
+    pub network: bool,
+}
+
+pub struct Disk<'a> {
+    pub path: &'a Path,
+    pub read_only: bool,
 }
 
 pub struct Machine {
@@ -49,34 +59,26 @@ pub struct Machine {
 }
 
 impl Machine {
-    pub fn supported() -> bool {
+    fn supported() -> bool {
         unsafe { VZVirtualMachine::isSupported() }
     }
 
     /// Makes the machine; it is not started.
     pub fn new(spec: &Spec) -> Result<Machine> {
+        if !Machine::supported() {
+            bail!("this Mac cannot run virtual machines");
+        }
         let config = OnQueue(configuration(spec)?);
         let queue = DispatchQueue::new("kulube.machine", None);
         let made: Mutex<Option<OnQueue<Retained<VZVirtualMachine>>>> = Mutex::new(None);
         let on = queue.clone();
         queue.exec_sync(|| {
-            let vm = unsafe {
-                VZVirtualMachine::initWithConfiguration_queue(
-                    VZVirtualMachine::alloc(),
-                    config.get(),
-                    &on,
-                )
-            };
+            let vm =
+                unsafe { VZVirtualMachine::initWithConfiguration_queue(VZVirtualMachine::alloc(), config.get(), &on) };
             *made.lock().unwrap() = Some(OnQueue(vm));
         });
-        let vm = made
-            .into_inner()
-            .unwrap()
-            .context("the machine was not made")?;
-        Ok(Machine {
-            vm: Mutex::new(vm),
-            queue,
-        })
+        let vm = made.into_inner().unwrap().context("the machine was not made")?;
+        Ok(Machine { vm: Mutex::new(vm), queue })
     }
 
     pub fn start(&self) -> Result<()> {
@@ -109,25 +111,21 @@ impl Machine {
                 return;
             };
             let tx = tx.clone();
-            let done = RcBlock::new(
-                move |connection: *mut VZVirtioSocketConnection, error: *mut NSError| {
-                    let sent = match unsafe { connection.as_ref() } {
-                        Some(connection) if error.is_null() => {
-                            // The connection closes its own descriptor when it goes; keep a copy of our own.
-                            let fd = unsafe { libc::dup(connection.fileDescriptor()) };
-                            if fd < 0 {
-                                Err(std::io::Error::last_os_error().to_string())
-                            } else {
-                                Ok(unsafe { OwnedFd::from_raw_fd(fd) })
-                            }
+            let done = RcBlock::new(move |connection: *mut VZVirtioSocketConnection, error: *mut NSError| {
+                let sent = match unsafe { connection.as_ref() } {
+                    Some(connection) if error.is_null() => {
+                        // The connection closes its own descriptor when it goes; keep a copy of our own.
+                        let fd = unsafe { libc::dup(connection.fileDescriptor()) };
+                        if fd < 0 {
+                            Err(std::io::Error::last_os_error().to_string())
+                        } else {
+                            Ok(unsafe { OwnedFd::from_raw_fd(fd) })
                         }
-                        _ => Err(described(error)
-                            .err()
-                            .unwrap_or_else(|| "no connection".into())),
-                    };
-                    let _ = tx.send(sent);
-                },
-            );
+                    }
+                    _ => Err(described(error).err().unwrap_or_else(|| "no connection".into())),
+                };
+                let _ = tx.send(sent);
+            });
             unsafe { device.connectToPort_completionHandler(port, &done) };
         });
         rx.recv_timeout(Duration::from_secs(10))
@@ -153,15 +151,12 @@ impl Machine {
 }
 
 fn configuration(spec: &Spec) -> Result<Retained<VZVirtualMachineConfiguration>> {
-    let url = |p: &Path| {
-        NSURL::from_file_path(p).with_context(|| format!("{} is not a file path", p.display()))
-    };
+    let url = |p: &Path| NSURL::from_file_path(p).with_context(|| format!("{} is not a file path", p.display()));
     if !spec.kernel.is_file() {
         bail!("no kernel at {}", spec.kernel.display());
     }
     unsafe {
-        let boot =
-            VZLinuxBootLoader::initWithKernelURL(VZLinuxBootLoader::alloc(), &*url(spec.kernel)?);
+        let boot = VZLinuxBootLoader::initWithKernelURL(VZLinuxBootLoader::alloc(), &*url(spec.kernel)?);
         boot.setInitialRamdiskURL(Some(&*url(spec.initrd)?));
         boot.setCommandLine(&NSString::from_str(spec.command_line));
 
@@ -172,12 +167,11 @@ fn configuration(spec: &Spec) -> Result<Retained<VZVirtualMachineConfiguration>>
         config.setMemorySize(spec.memory_mb * 1024 * 1024);
 
         let console = VZVirtioConsoleDeviceSerialPortConfiguration::new();
-        let out =
-            VZFileHandleSerialPortAttachment::initWithFileHandleForReading_fileHandleForWriting(
-                VZFileHandleSerialPortAttachment::alloc(),
-                None,
-                Some(&NSFileHandle::fileHandleWithStandardError()),
-            );
+        let out = VZFileHandleSerialPortAttachment::initWithFileHandleForReading_fileHandleForWriting(
+            VZFileHandleSerialPortAttachment::alloc(),
+            None,
+            Some(&NSFileHandle::fileHandleWithStandardError()),
+        );
         console.setAttachment(Some(&out));
         let console: &VZSerialPortConfiguration = &console;
         config.setSerialPorts(&NSArray::from_slice(&[console]));
@@ -194,12 +188,33 @@ fn configuration(spec: &Spec) -> Result<Retained<VZVirtualMachineConfiguration>>
         let balloon: &VZMemoryBalloonDeviceConfiguration = &balloon;
         config.setMemoryBalloonDevices(&NSArray::from_slice(&[balloon]));
 
-        config.validateWithError().map_err(|e| {
-            anyhow!(
-                "the machine's settings are refused: {}",
-                e.localizedDescription()
+        let mut storage: Vec<Retained<VZStorageDeviceConfiguration>> = Vec::new();
+        for disk in spec.disks {
+            let attachment = VZDiskImageStorageDeviceAttachment::initWithURL_readOnly_error(
+                VZDiskImageStorageDeviceAttachment::alloc(),
+                &*url(disk.path)?,
+                disk.read_only,
             )
-        })?;
+            .map_err(|e| anyhow!("{} cannot be attached: {}", disk.path.display(), e.localizedDescription()))?;
+            let block = VZVirtioBlockDeviceConfiguration::initWithAttachment(
+                VZVirtioBlockDeviceConfiguration::alloc(),
+                &attachment,
+            );
+            storage.push(Retained::into_super(block));
+        }
+        let storage: Vec<&VZStorageDeviceConfiguration> = storage.iter().map(|d| &**d).collect();
+        config.setStorageDevices(&NSArray::from_slice(&storage));
+
+        if spec.network {
+            let net = VZVirtioNetworkDeviceConfiguration::new();
+            net.setAttachment(Some(&VZNATNetworkDeviceAttachment::new()));
+            let net: &VZNetworkDeviceConfiguration = &net;
+            config.setNetworkDevices(&NSArray::from_slice(&[net]));
+        }
+
+        config
+            .validateWithError()
+            .map_err(|e| anyhow!("the machine's settings are refused: {}", e.localizedDescription()))?;
         Ok(config)
     }
 }
