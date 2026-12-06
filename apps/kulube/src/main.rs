@@ -4,11 +4,17 @@
 mod base;
 #[cfg(target_os = "macos")]
 mod build;
+#[cfg(target_os = "macos")]
+mod daemon;
+#[cfg(target_os = "macos")]
+mod docker;
 mod dockerfile;
 #[cfg(target_os = "macos")]
 mod guest;
 mod images;
 mod initramfs;
+#[cfg(target_os = "macos")]
+mod machines;
 mod oci;
 #[cfg(target_os = "macos")]
 mod once;
@@ -26,7 +32,15 @@ const USAGE: &str = "usage:
                            build an image from DIR/Dockerfile
   kulube image inspect --format FORMAT IMAGE
                            {{.Id}} or {{index .Config.Labels \"KEY\"}}
-  kulube run IMAGE [COMMAND...]
+  kulube run -d --name NAME [--label K=V] [--network bridge|none] [-v VOLUME:/FOLDER] [--hostname H]
+             [--memory 2g] [--cpus N] [--shm-size 1g] [-e K=V] IMAGE [COMMAND...]
+                           make a machine and start it in the background, as `docker run -d`
+  kulube start NAME | stop [--time N] NAME | rm [-f] NAME
+  kulube inspect --type container --format '{{.State.Running}} {{.Config.Image}}' NAME
+  kulube exec [-i] [-w FOLDER] [-e K=V] NAME COMMAND...
+  kulube volume rm [--force] VOLUME
+  kulube version [--format '{{.Server.Version}}']
+  kulube run-once IMAGE [COMMAND...]
                            run one command in a throwaway machine made from IMAGE
   kulube selftest IMAGE    check the agent on one machine that stays up
 
@@ -43,7 +57,24 @@ fn main() {
         #[cfg(target_os = "macos")]
         Some("selftest") => selftest::run(rest),
         #[cfg(target_os = "macos")]
-        Some("run") => once::run(rest).map(|code| std::process::exit(code)),
+        Some("run-once") => once::run(rest).map(|code| std::process::exit(code)),
+        #[cfg(target_os = "macos")]
+        Some("run") => docker::run(rest),
+        #[cfg(target_os = "macos")]
+        Some("start") => docker::start(rest),
+        #[cfg(target_os = "macos")]
+        Some("stop") => docker::stop(rest),
+        #[cfg(target_os = "macos")]
+        Some("rm") => docker::rm(rest),
+        #[cfg(target_os = "macos")]
+        Some("inspect") => docker::inspect(rest),
+        #[cfg(target_os = "macos")]
+        Some("exec") => docker::exec(rest).map(|code| std::process::exit(code)),
+        #[cfg(target_os = "macos")]
+        Some("volume") => docker::volume(rest),
+        #[cfg(target_os = "macos")]
+        Some("machine-process") => daemon::run(rest.first().map(String::as_str).unwrap_or("")),
+        Some("version") => docker::version(rest),
         Some("image") if rest.first().map(String::as_str) == Some("inspect") => inspect(&rest[1..]),
         Some("pull") => pull(rest),
         _ => {

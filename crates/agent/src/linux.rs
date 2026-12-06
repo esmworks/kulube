@@ -5,6 +5,22 @@ use std::fs::File;
 use std::io;
 use std::os::fd::FromRawFd;
 use std::path::Path;
+use std::sync::Mutex;
+
+/// What the host says about the machine on the kernel's command line.
+struct Options {
+    shm: String,
+    hostname: Option<String>,
+    /// Disks to mount in the machine: the device and the folder, such as `/dev/vdb` and `/root`.
+    volumes: Vec<(String, String)>,
+}
+
+/// The folders volumes are mounted on, made read-only last at shutdown.
+static VOLUMES: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+pub fn volumes() -> Vec<String> {
+    VOLUMES.lock().unwrap_or_else(|p| p.into_inner()).clone()
+}
 
 pub fn run() -> ! {
     for (source, target, kind) in
@@ -18,11 +34,24 @@ pub fn run() -> ! {
     let param = |name: &str| {
         cmdline.split_whitespace().find_map(|w| w.strip_prefix(name)?.strip_prefix('=')).map(str::to_string)
     };
-    if let Some(device) = param("kulube.root") {
-        let shm = param("kulube.shm").unwrap_or_else(|| "512m".into());
-        if let Err(e) = switch_root(&device, &shm) {
-            eprintln!("kulube-agent: {device} could not become the root: {e}");
-        }
+    let options = Options {
+        shm: param("kulube.shm").unwrap_or_else(|| "512m".into()),
+        hostname: param("kulube.hostname"),
+        volumes: param("kulube.volumes")
+            .map(|v| {
+                v.split(',').filter_map(|p| p.split_once(':')).map(|(d, p)| (d.to_string(), p.to_string())).collect()
+            })
+            .unwrap_or_default(),
+    };
+    if let Some(name) = &options.hostname
+        && unsafe { libc::sethostname(name.as_ptr().cast(), name.len()) } != 0
+    {
+        eprintln!("kulube-agent: the host name is not set: {}", io::Error::last_os_error());
+    }
+    if let Some(device) = param("kulube.root")
+        && let Err(e) = switch_root(&device, &options)
+    {
+        eprintln!("kulube-agent: {device} could not become the root: {e}");
     }
     crate::reaper::start();
     println!("kulube-agent: ready as pid {}", std::process::id());
@@ -37,7 +66,7 @@ pub fn run() -> ! {
 
 /// Mounts `device` (ext4) as the new root with what programs expect under it, and moves into it. The ramdisk stays
 /// underneath, out of reach; it only holds this program.
-fn switch_root(device: &str, shm: &str) -> io::Result<()> {
+fn switch_root(device: &str, options: &Options) -> io::Result<()> {
     let new = "/newroot";
     std::fs::create_dir_all(new)?;
     mount(device, new, "ext4", 0, "noinit_itable")?;
@@ -49,11 +78,17 @@ fn switch_root(device: &str, shm: &str) -> io::Result<()> {
     mount("sysfs", &under("/sys"), "sysfs", 0, "")?;
     mount("devtmpfs", &under("/dev"), "devtmpfs", 0, "")?;
     mount("devpts", &under("/dev/pts"), "devpts", 0, "newinstance,ptmxmode=0666,mode=0620,gid=5")?;
-    mount("shm", &under("/dev/shm"), "tmpfs", libc::MS_NOSUID | libc::MS_NODEV, &format!("mode=1777,size={shm}"))?;
+    let shm = format!("mode=1777,size={}", options.shm);
+    mount("shm", &under("/dev/shm"), "tmpfs", libc::MS_NOSUID | libc::MS_NODEV, &shm)?;
     if mount("cgroup2", &under("/sys/fs/cgroup"), "cgroup2", 0, "").is_err() {
         eprintln!("kulube-agent: no cgroup2");
     }
-    resolv_conf(new)?;
+    for (index, (disk, folder)) in options.volumes.iter().enumerate() {
+        if let Err(e) = volume(new, index, disk, folder) {
+            eprintln!("kulube-agent: {disk} not mounted on {folder}: {e}");
+        }
+    }
+    machine_files(new, options)?;
     let new = CString::new(new)?;
     let dot = CString::new(".")?;
     let slash = CString::new("/")?;
@@ -66,23 +101,77 @@ fn switch_root(device: &str, shm: &str) -> io::Result<()> {
     Ok(())
 }
 
-/// The name servers the kernel learned with DHCP, laid over the image's `/etc/resolv.conf` from a small memory file
-/// system, so that what the machine writes never reaches the image.
-fn resolv_conf(new: &str) -> io::Result<()> {
+/// Mounts a volume on `folder` of the new root. A volume that is still empty first gets what the image has in that
+/// folder, as a container's named volume does, so a home folder keeps the image's settings.
+fn volume(new: &str, index: usize, disk: &str, folder: &str) -> io::Result<()> {
+    let staging = format!("/kulube-volumes/{index}");
+    mount(disk, &staging, "ext4", 0, "noinit_itable")?;
+    let target = format!("{new}{folder}");
+    std::fs::create_dir_all(&target)?;
+    let empty = std::fs::read_dir(&staging)?.filter_map(|e| e.ok()).all(|e| e.file_name() == "lost+found");
+    if empty {
+        copy_tree(Path::new(&target), Path::new(&staging))?;
+    }
+    mount(&staging, &target, "", libc::MS_MOVE, "")?;
+    VOLUMES.lock().unwrap_or_else(|p| p.into_inner()).push(folder.to_string());
+    Ok(())
+}
+
+/// Copies a folder's contents with their owners and modes; device files and pipes are left out.
+fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let meta = std::fs::symlink_metadata(entry.path())?;
+        let dest = to.join(entry.file_name());
+        let kind = meta.file_type();
+        if kind.is_dir() {
+            std::fs::create_dir_all(&dest)?;
+            copy_tree(&entry.path(), &dest)?;
+        } else if kind.is_symlink() {
+            symlink(std::fs::read_link(entry.path())?, &dest)?;
+        } else if kind.is_file() {
+            std::fs::copy(entry.path(), &dest)?;
+        } else {
+            continue;
+        }
+        let path = CString::new(dest.as_os_str().as_encoded_bytes())?;
+        unsafe { libc::lchown(path.as_ptr(), meta.uid(), meta.gid()) };
+        if !kind.is_symlink() {
+            std::fs::set_permissions(&dest, std::fs::Permissions::from_mode(meta.mode() & 0o7777))?;
+        }
+    }
+    let root = std::fs::metadata(from)?;
+    let path = CString::new(to.as_os_str().as_encoded_bytes())?;
+    unsafe { libc::chown(path.as_ptr(), root.uid(), root.gid()) };
+    std::fs::set_permissions(to, std::fs::Permissions::from_mode(root.mode() & 0o7777))
+}
+
+/// The machine's own `/etc/resolv.conf`, `/etc/hosts` and `/etc/hostname`, laid over the image's from a small memory
+/// file system, as a container gets them, so that what the machine writes never reaches the image. The name servers
+/// are those the kernel learned with DHCP.
+fn machine_files(new: &str, options: &Options) -> io::Result<()> {
+    mount("kulube", "/kulube", "tmpfs", 0, "size=1m")?;
     let pnp = std::fs::read_to_string("/proc/net/pnp").unwrap_or_default();
     let servers: String = pnp.lines().filter(|l| l.starts_with("nameserver")).map(|l| format!("{l}\n")).collect();
-    if servers.is_empty() {
-        return Ok(());
+    let name = options.hostname.clone().unwrap_or_else(|| "localhost".into());
+    let hosts = format!("127.0.0.1\tlocalhost\n::1\tlocalhost ip6-localhost ip6-loopback\n127.0.1.1\t{name}\n");
+    let mut files = vec![("hosts", hosts), ("hostname", format!("{name}\n"))];
+    if !servers.is_empty() {
+        files.push(("resolv.conf", servers));
     }
-    mount("kulube", "/kulube", "tmpfs", 0, "size=1m")?;
-    std::fs::write("/kulube/resolv.conf", servers)?;
-    let target = format!("{new}/etc/resolv.conf");
-    match std::fs::symlink_metadata(&target) {
-        Ok(m) if m.file_type().is_symlink() => return Ok(()),
-        Ok(_) => {}
-        Err(_) => drop(File::create(&target)?),
+    for (file, text) in files {
+        let source = format!("/kulube/{file}");
+        std::fs::write(&source, text)?;
+        let target = format!("{new}/etc/{file}");
+        match std::fs::symlink_metadata(&target) {
+            Ok(m) if m.file_type().is_symlink() => continue,
+            Ok(_) => {}
+            Err(_) => drop(File::create(&target)?),
+        }
+        mount(&source, &target, "", libc::MS_BIND, "")?;
     }
-    mount("/kulube/resolv.conf", &target, "", libc::MS_BIND, "")
+    Ok(())
 }
 
 /// Mounts `source` on `target`, making `target` as a directory when it is missing.

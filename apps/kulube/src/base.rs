@@ -1,6 +1,9 @@
 //! The disk an image's build starts from: the pulled image's files on an ext4 file system. macOS has no tool that
-//! writes ext4, so a machine does it with the image's own `mke2fs`: it boots with the files in its ramdisk (under
-//! `/base`, beside the agent) and formats its empty disk from them. The disk is made once per image digest and kept.
+//! writes ext4, so a machine does it with `mke2fs`: it boots with the files in its ramdisk (under `/base`, beside the
+//! agent) and formats its empty disk from them. The image's own `mke2fs` is used when it has one; otherwise Debian's,
+//! carried under `/tools`. The disk is made once per image digest and kept.
+//!
+//! Volumes start as clones of one empty ext4 disk, made the same way once.
 
 use crate::guest::Guest;
 use crate::oci::{self, Pulled};
@@ -40,17 +43,59 @@ pub fn get(reference: &str) -> Result<Base> {
     Ok(Base { disk, pulled })
 }
 
+/// The image whose `mke2fs` formats the disks of images that have none.
+const TOOLS: &str = "debian:bookworm-slim";
+const LIBS: &str = "usr/lib/aarch64-linux-gnu";
+
+fn has_mke2fs(tree: &Tree) -> bool {
+    tree.contains("usr/sbin/mke2fs") && tree.contains(&format!("{LIBS}/ld-linux-aarch64.so.1"))
+}
+
 fn format(pulled: &Pulled, disk: &std::path::Path) -> Result<()> {
     let tree = Tree::from_layers(&pulled.layers)?;
-    if !tree.contains("usr/sbin/mke2fs") {
-        bail!("the image has no mke2fs to make its own disk with");
-    }
     if tree.dropped_xattrs > 0 {
         eprintln!("kulube: {} extended attributes of the image are not kept", tree.dropped_xattrs);
     }
+    format_disk(disk, Some(&tree))
+}
+
+/// An empty, formatted disk that every new volume is cloned from.
+pub fn blank_volume() -> Result<PathBuf> {
+    let path = paths::home().join("volumes").join(".blank.raw");
+    if path.is_file() {
+        return Ok(path);
+    }
+    std::fs::create_dir_all(path.parent().expect("volumes have a folder"))?;
+    let partial = path.with_extension("partial");
+    let made = format_disk(&partial, None);
+    if made.is_err() {
+        let _ = std::fs::remove_file(&partial);
+    }
+    made?;
+    std::fs::rename(&partial, &path)?;
+    Ok(path)
+}
+
+/// Writes an ext4 file system onto a new sparse disk at `disk`, holding `contents` when given.
+fn format_disk(disk: &std::path::Path, contents: Option<&Tree>) -> Result<()> {
     let mut archive = initramfs::start_with_agent(&std::fs::read(paths::agent()?)?);
-    archive.dir("base");
-    tree.write_into(&mut archive, "base");
+    if let Some(tree) = contents {
+        archive.dir("base");
+        tree.write_into(&mut archive, "base");
+    }
+    let tools = match contents {
+        Some(tree) if has_mke2fs(tree) => "/base",
+        _ => {
+            let pulled = oci::pull(&oci::Reference::parse(TOOLS)?, &paths::home().join("blobs"))?;
+            let tools = Tree::from_layers(&pulled.layers)?;
+            if !has_mke2fs(&tools) {
+                bail!("{TOOLS} has no mke2fs");
+            }
+            archive.dir("tools");
+            tools.write_into(&mut archive, "tools");
+            "/tools"
+        }
+    };
     let scratch = tempfile_dir()?;
     let initrd = scratch.join("initrd.cpio");
     std::fs::write(&initrd, archive.finish())?;
@@ -71,25 +116,26 @@ fn format(pulled: &Pulled, disk: &std::path::Path) -> Result<()> {
     machine.start()?;
     let result = (|| -> Result<()> {
         let guest = Guest::wait(&machine, Duration::from_secs(60))?;
-        let libs = "/base/usr/lib/aarch64-linux-gnu";
-        let argv = [
-            &format!("{libs}/ld-linux-aarch64.so.1"),
-            "--library-path",
+        let libs = format!("{tools}/{LIBS}");
+        let mut argv = vec![
+            format!("{libs}/ld-linux-aarch64.so.1"),
+            "--library-path".into(),
             libs,
-            "/base/usr/sbin/mke2fs",
-            "-q",
-            "-F",
-            "-t",
-            "ext4",
-            "-L",
-            "kulube",
-            "-E",
-            "lazy_itable_init=1,lazy_journal_init=1,root_owner=0:0",
-            "-d",
-            "/base",
-            "/dev/vda",
+            format!("{tools}/usr/sbin/mke2fs"),
+            "-q".into(),
+            "-F".into(),
+            "-t".into(),
+            "ext4".into(),
+            "-L".into(),
+            "kulube".into(),
+            "-E".into(),
+            "lazy_itable_init=1,lazy_journal_init=1,root_owner=0:0".into(),
         ];
-        let exec = Exec { argv: argv.iter().map(|s| s.to_string()).collect(), cwd: "/".into(), ..Exec::default() };
+        if contents.is_some() {
+            argv.extend(["-d".into(), "/base".into()]);
+        }
+        argv.push("/dev/vda".into());
+        let exec = Exec { argv, cwd: "/".into(), ..Exec::default() };
         guest.run(exec, None).context("the disk could not be formatted")?;
         guest.shut_down()
     })();

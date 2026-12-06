@@ -15,7 +15,7 @@ use objc2_virtualization::{
     VZStorageDeviceConfiguration, VZVirtioBlockDeviceConfiguration, VZVirtioConsoleDeviceSerialPortConfiguration,
     VZVirtioEntropyDeviceConfiguration, VZVirtioNetworkDeviceConfiguration, VZVirtioSocketConnection,
     VZVirtioSocketDevice, VZVirtioSocketDeviceConfiguration, VZVirtioTraditionalMemoryBalloonDeviceConfiguration,
-    VZVirtualMachine, VZVirtualMachineConfiguration,
+    VZVirtualMachine, VZVirtualMachineConfiguration, VZVirtualMachineState,
 };
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::path::Path;
@@ -131,6 +131,17 @@ impl Machine {
         rx.recv_timeout(Duration::from_secs(10))
             .context("the machine did not answer the connection")?
             .map_err(|e| anyhow!("{e}"))
+    }
+
+    /// Whether the machine is still on: not stopped by itself (its system powered off) or by an error.
+    pub fn running(&self) -> bool {
+        let state: Mutex<Option<VZVirtualMachineState>> = Mutex::new(None);
+        let vm = &self.vm;
+        self.queue.exec_sync(|| {
+            *state.lock().unwrap() = Some(unsafe { vm.lock().unwrap().0.state() });
+        });
+        let state = state.into_inner().unwrap();
+        !matches!(state, Some(VZVirtualMachineState::Stopped) | Some(VZVirtualMachineState::Error))
     }
 
     /// Stops the machine at once, as pulling its power would.

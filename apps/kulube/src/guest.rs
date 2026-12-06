@@ -86,7 +86,12 @@ impl<'a> Guest<'a> {
 
     /// Asks the agent to end every process and leave the disks clean, then stops the machine.
     pub fn shut_down(self) -> Result<()> {
-        let mut stream = self.open(&Request::Shutdown)?;
+        self.shut_down_within(0)
+    }
+
+    /// As `shut_down`, giving the processes `grace_secs` to end by themselves first.
+    pub fn shut_down_within(self, grace_secs: u32) -> Result<()> {
+        let mut stream = self.open(&Request::Shutdown { grace_secs })?;
         let answer = read_frame(&mut stream)?;
         let clean = match answer {
             Some((frame::EXIT, _)) => Ok(()),

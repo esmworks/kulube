@@ -1,0 +1,180 @@
+//! Machines that last, as containers do: each has a folder with its settings and its root disk (a clone of its image's
+//! disk), and while it runs, a background process that holds the virtual machine and answers on a local socket.
+
+use crate::paths;
+use anyhow::{Context, Result, bail};
+use kulube_protocol::Exec;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::io::{Read, Write};
+use std::os::unix::net::UnixStream;
+use std::path::PathBuf;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Config {
+    /// 64 hexadecimal digits, as a container's id.
+    pub id: String,
+    pub name: String,
+    /// The image as it was named when the machine was made.
+    pub image: String,
+    pub image_id: String,
+    pub labels: BTreeMap<String, String>,
+    pub hostname: String,
+    pub memory_mb: u64,
+    pub cpus: usize,
+    pub shm: String,
+    pub network: bool,
+    /// The whole environment of the machine's processes: the image's, then the ones given at `run`.
+    pub env: Vec<String>,
+    /// The machine's own process.
+    pub argv: Vec<String>,
+    pub workdir: String,
+    /// Named volumes and the folders they are mounted on.
+    pub volumes: Vec<(String, String)>,
+    pub created: u64,
+}
+
+/// What a client asks of a machine's background process.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum Control {
+    /// Runs a process; from then on the connection carries the agent's frames both ways.
+    Exec(Exec),
+    /// Shuts the machine down, giving its processes `grace_secs` to end.
+    Stop { grace_secs: u32 },
+}
+
+pub fn dir(name: &str) -> PathBuf {
+    paths::home().join("machines").join(name)
+}
+
+pub fn root_disk(name: &str) -> PathBuf {
+    dir(name).join("root.raw")
+}
+
+pub fn log(name: &str) -> PathBuf {
+    dir(name).join("console.log")
+}
+
+pub fn volume_disk(volume: &str) -> PathBuf {
+    paths::home().join("volumes").join(format!("{volume}.raw"))
+}
+
+/// The machine's socket. Unix socket paths are short (104 bytes on macOS), so it is named by the start of the id in a
+/// folder of its own rather than kept in the machine's folder.
+pub fn socket(config: &Config) -> PathBuf {
+    paths::home().join("s").join(format!("{}.sock", &config.id[..16]))
+}
+
+pub fn valid_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 128
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || "_.-".contains(c))
+        && name.chars().next().is_some_and(|c| c.is_ascii_alphanumeric())
+}
+
+pub fn load(name: &str) -> Result<Option<Config>> {
+    if !valid_name(name) {
+        return Ok(None);
+    }
+    match std::fs::read(dir(name).join("machine.json")) {
+        Ok(bytes) => Ok(Some(serde_json::from_slice(&bytes).context("a machine's settings cannot be read")?)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
+pub fn save(config: &Config) -> Result<()> {
+    let folder = dir(&config.name);
+    std::fs::create_dir_all(&folder)?;
+    let partial = folder.join("machine.json.partial");
+    std::fs::write(&partial, serde_json::to_vec_pretty(config)?)?;
+    std::fs::rename(partial, folder.join("machine.json"))?;
+    Ok(())
+}
+
+/// A connection to the running machine's background process, or `None` when the machine is not running.
+pub fn connect(config: &Config) -> Option<UnixStream> {
+    UnixStream::connect(socket(config)).ok()
+}
+
+pub fn running(config: &Config) -> bool {
+    connect(config).is_some()
+}
+
+pub fn send(stream: &mut UnixStream, control: &Control) -> Result<()> {
+    let bytes = serde_json::to_vec(control)?;
+    stream.write_all(&(bytes.len() as u32).to_be_bytes())?;
+    stream.write_all(&bytes)?;
+    Ok(())
+}
+
+pub fn receive(stream: &mut UnixStream) -> Result<Control> {
+    let mut len = [0u8; 4];
+    stream.read_exact(&mut len)?;
+    let len = u32::from_be_bytes(len);
+    if len > 1 << 20 {
+        bail!("a control message of {len} bytes is too large");
+    }
+    let mut bytes = vec![0u8; len as usize];
+    stream.read_exact(&mut bytes)?;
+    Ok(serde_json::from_slice(&bytes)?)
+}
+
+/// Asks the machine to shut down and waits until its background process has closed the socket.
+pub fn stop(config: &Config, grace_secs: u32) -> Result<()> {
+    let Some(mut stream) = connect(config) else { return Ok(()) };
+    send(&mut stream, &Control::Stop { grace_secs })?;
+    let mut rest = Vec::new();
+    let _ = stream.read_to_end(&mut rest);
+    let began = std::time::Instant::now();
+    while running(config) && began.elapsed() < std::time::Duration::from_secs(30) {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    Ok(())
+}
+
+/// A fresh id: random bytes from the system, in hexadecimal.
+pub fn new_id() -> Result<String> {
+    let mut bytes = [0u8; 32];
+    std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    Ok(crate::oci::hex(&bytes))
+}
+
+/// `4g`, `512m`, `1024k` or a number of bytes, in mebibytes.
+pub fn megabytes(text: &str) -> Result<u64> {
+    let text = text.trim().to_ascii_lowercase();
+    let (number, unit) = match text.char_indices().find(|(_, c)| !c.is_ascii_digit() && *c != '.') {
+        Some((at, _)) => text.split_at(at),
+        None => (text.as_str(), "b"),
+    };
+    let number: f64 = number.parse().with_context(|| format!("{text} is not a size"))?;
+    let bytes = match unit.trim_end_matches('b') {
+        "" => number,
+        "k" => number * 1024.0,
+        "m" => number * 1024.0 * 1024.0,
+        "g" => number * 1024.0 * 1024.0 * 1024.0,
+        _ => bail!("{text} is not a size"),
+    };
+    Ok((bytes / (1024.0 * 1024.0)).round() as u64)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sizes_read_as_docker_writes_them() {
+        assert_eq!(megabytes("4g").unwrap(), 4096);
+        assert_eq!(megabytes("512m").unwrap(), 512);
+        assert_eq!(megabytes("2GB").unwrap(), 2048);
+        assert_eq!(megabytes("1073741824").unwrap(), 1024);
+        assert!(megabytes("lots").is_err());
+    }
+
+    #[test]
+    fn names_are_those_docker_accepts() {
+        assert!(valid_name("openrustbot-b-claude"));
+        assert!(!valid_name("../x") && !valid_name("-x") && !valid_name(""));
+    }
+}

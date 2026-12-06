@@ -26,8 +26,16 @@ pub fn handle(stream: File) -> io::Result<()> {
     };
     match request {
         Request::Exec(exec) => run(exec, reader, writer),
-        Request::Shutdown => {
-            let done = shutdown();
+        Request::Start(exec) => {
+            let started = crate::lifecycle::start_main(&exec);
+            let mut w = writer.lock().unwrap();
+            match started {
+                Ok(()) => write_frame(&mut *w, frame::EXIT, &0i32.to_be_bytes()),
+                Err(e) => write_frame(&mut *w, frame::FAILED, e.to_string().as_bytes()),
+            }
+        }
+        Request::Shutdown { grace_secs } => {
+            let done = crate::lifecycle::shutdown(Duration::from_secs(grace_secs.into()));
             let mut w = writer.lock().unwrap();
             match done {
                 Ok(()) => write_frame(&mut *w, frame::EXIT, &0i32.to_be_bytes()),
@@ -37,9 +45,11 @@ pub fn handle(stream: File) -> io::Result<()> {
     }
 }
 
-fn run(exec: Exec, mut reader: File, writer: Arc<Mutex<File>>) -> io::Result<()> {
+/// The process `exec` describes: its arguments, exactly its environment, its folder, in a process group of its own so
+/// that it can be ended with everything it starts.
+pub fn command(exec: &Exec) -> io::Result<Command> {
     let Some(program) = exec.argv.first() else {
-        return write_frame(&mut *writer.lock().unwrap(), frame::FAILED, b"no command");
+        return Err(io::Error::new(io::ErrorKind::InvalidInput, "no command"));
     };
     let mut command = Command::new(program);
     command.args(&exec.argv[1..]).env_clear().current_dir(if exec.cwd.is_empty() { "/" } else { &exec.cwd });
@@ -48,8 +58,17 @@ fn run(exec: Exec, mut reader: File, writer: Arc<Mutex<File>>) -> io::Result<()>
             command.env(name, value);
         }
     }
+    command.process_group(0);
+    Ok(command)
+}
+
+fn run(exec: Exec, mut reader: File, writer: Arc<Mutex<File>>) -> io::Result<()> {
+    let program = exec.argv.first().cloned().unwrap_or_default();
+    let mut command = match command(&exec) {
+        Ok(command) => command,
+        Err(e) => return write_frame(&mut *writer.lock().unwrap(), frame::FAILED, e.to_string().as_bytes()),
+    };
     command
-        .process_group(0)
         .stdin(if exec.stdin { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -120,21 +139,4 @@ fn run(exec: Exec, mut reader: File, writer: Arc<Mutex<File>>) -> io::Result<()>
     }
     let code = reaper::exit_code(status);
     write_frame(&mut *writer.lock().unwrap(), frame::EXIT, &code.to_be_bytes())
-}
-
-/// Ends every other process, writes everything out and leaves the root read-only, so that cutting the power after it
-/// loses nothing and leaves a clean file system.
-fn shutdown() -> io::Result<()> {
-    unsafe { libc::kill(-1, libc::SIGTERM) };
-    std::thread::sleep(Duration::from_millis(500));
-    unsafe { libc::kill(-1, libc::SIGKILL) };
-    std::thread::sleep(Duration::from_millis(200));
-    unsafe { libc::sync() };
-    for target in ["/dev/shm", "/dev/pts", "/etc/resolv.conf"] {
-        let target = std::ffi::CString::new(target)?;
-        unsafe { libc::umount2(target.as_ptr(), libc::MNT_DETACH) };
-    }
-    let root = crate::linux::mount("none", "/", "", libc::MS_REMOUNT | libc::MS_RDONLY, "");
-    unsafe { libc::sync() };
-    root
 }

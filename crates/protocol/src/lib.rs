@@ -17,8 +17,16 @@ const LIMIT: u32 = 64 << 20;
 pub enum Request {
     /// Starts a process; frames follow until its exit.
     Exec(Exec),
-    /// Ends every process, writes the disks out and leaves them consistent; the host may then cut the power.
-    Shutdown,
+    /// Starts the machine's own process, the image's command. Its output goes to the console, and when it ends the
+    /// machine shuts down and powers off, as a container stops with its process. Answered at once with an exit frame
+    /// (0 once it is started) or a failure.
+    Start(Exec),
+    /// Asks every process to end, kills what is left after `grace_secs`, writes the disks out and leaves them
+    /// consistent; the host may then cut the power.
+    Shutdown {
+        #[serde(default)]
+        grace_secs: u32,
+    },
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
