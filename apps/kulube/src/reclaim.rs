@@ -1,71 +1,107 @@
 //! Giving the Mac back the memory a running machine's guest does not use. A virtual machine keeps every page its guest
 //! has touched, page cache included, so a desktop that once opened a browser holds nearly all its memory until it
-//! stops. Once a minute the guest drops its clean page cache (its disks are files the Mac caches already) and the
-//! balloon takes its free pages, which go back to the Mac, and then lets them go again. The guest keeps its whole
-//! memory to grow into; only pages it does not use leave it, and the balloon takes no page the guest needs. A busy guest
-//! is left alone.
+//! stops. Once a minute an idle guest drops its clean page cache (its disks are files the Mac caches already) and the
+//! balloon takes its free pages but a margin, and keeps them: pages a balloon lets go of are soon touched again by the
+//! guest, and the Mac holds them again. Every second the guest's spare memory (free pages and the page cache no process
+//! maps) is read, and when it runs low the balloon gives pages back, before Linux has to evict pages in use. A guest that
+//! needs memory faster than that takes the balloon's pages itself: the device lets it when it runs out.
 
 use crate::guest::Guest;
 use crate::vm::Machine;
 use anyhow::Result;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-const EVERY: Duration = Duration::from_secs(60);
-/// A guest whose one-minute load average reaches this is working: it needs its memory and its cache, and the round
-/// waits until it is idle.
+const ROUND_EVERY: Duration = Duration::from_secs(60);
+const WATCH_EVERY: Duration = Duration::from_secs(1);
+/// A guest whose one-minute load average reaches this is working: it needs its memory and its cache, and the balloon
+/// takes no more until it is idle.
 const BUSY: f64 = 1.0;
-/// Less free memory than this is not worth a round.
-const WORTH: u64 = 256 << 20;
-/// Free memory left to the guest while the balloon is out.
-const KEEP: u64 = 64 << 20;
-/// How long the guest has to hand the pages over, and to take them back.
+/// Free memory left to the guest beside the balloon, for its page cache and to grow into until the watch gives more.
+const KEEP: u64 = 320 << 20;
+/// Less free memory than this beyond `KEEP` is not worth a round.
+const WORTH: u64 = 128 << 20;
+/// Spare memory below which the balloon gives pages back to the guest: above the watermark where Linux starts evicting,
+/// and far enough under `KEEP` that a browser's swings of a hundred or two megabytes do not undo each round.
+const LOW: u64 = 64 << 20;
+/// How much more than the shortfall it gives back at a time.
+const STEP: u64 = 256 << 20;
+/// How long the guest has to hand the pages over.
 const HAND_OVER: Duration = Duration::from_secs(10);
+const MIB: u64 = 1 << 20;
+
+/// What the balloon holds of the guest's memory. Each background process runs one machine, so one count is enough.
+static HELD: Mutex<u64> = Mutex::new(0);
 
 pub fn spawn(machine: Arc<Machine>) {
     std::thread::spawn(move || {
+        let mut last_round = Instant::now();
+        let mut failing = false;
         loop {
-            std::thread::sleep(EVERY);
+            std::thread::sleep(WATCH_EVERY);
             if !machine.running() {
                 return;
             }
-            match round(&machine) {
-                Ok(Some(given)) => eprintln!("kulube: gave {} MB back to the Mac", given >> 20),
-                Ok(None) => {}
-                Err(e) => eprintln!("kulube: memory was not given back: {e:#}"),
+            match watch(&machine) {
+                Ok(()) => failing = false,
+                Err(e) if !failing => {
+                    failing = true;
+                    eprintln!("kulube: the balloon could not give memory back to the guest: {e:#}");
+                }
+                Err(_) => {}
+            }
+            if last_round.elapsed() >= ROUND_EVERY {
+                last_round = Instant::now();
+                match round(&machine) {
+                    Ok(Some(given)) => eprintln!("kulube: gave {} MB back to the Mac", given >> 20),
+                    Ok(None) => {}
+                    Err(e) => eprintln!("kulube: memory was not given back: {e:#}"),
+                }
             }
         }
     });
 }
 
-/// One round; the bytes given back, if any.
+/// Gives the guest pages back from the balloon when its spare memory runs low.
+fn watch(machine: &Machine) -> Result<()> {
+    let mut held = HELD.lock().unwrap();
+    if *held == 0 {
+        return Ok(());
+    }
+    let spare = Guest::wait(machine, Duration::from_secs(5))?.memory(false)?.spare;
+    if spare >= LOW {
+        return Ok(());
+    }
+    let give = (*held).min((STEP + LOW - spare) & !(MIB - 1));
+    machine.set_balloon_target(machine.memory_bytes() - (*held - give))?;
+    *held -= give;
+    eprintln!("kulube: gave the guest {} MB back, {} MB spare", give >> 20, spare >> 20);
+    Ok(())
+}
+
+/// One round: the balloon takes the guest's free memory but `KEEP`; the bytes the guest handed over, if any.
 pub fn round(machine: &Machine) -> Result<Option<u64>> {
     let guest = Guest::wait(machine, Duration::from_secs(5))?;
-    if guest.memory(false)?.load >= BUSY {
-        return Ok(None);
-    }
-    let before = guest.memory(true)?;
-    if before.free < WORTH {
-        return Ok(None);
-    }
-    let take = (before.free - KEEP) & !((1 << 20) - 1);
-    let full = machine.memory_bytes();
-    machine.set_balloon_target(full.saturating_sub(take))?;
+    let (before, take) = {
+        let mut held = HELD.lock().unwrap();
+        if guest.memory(false)?.load >= BUSY {
+            return Ok(None);
+        }
+        let before = guest.memory(true)?;
+        if before.free < KEEP + WORTH {
+            return Ok(None);
+        }
+        let take = (before.free - KEEP) & !(MIB - 1);
+        machine.set_balloon_target(machine.memory_bytes() - (*held + take))?;
+        *held += take;
+        (before, take)
+    };
     let began = Instant::now();
     let mut taken = 0;
     while began.elapsed() < HAND_OVER {
         std::thread::sleep(Duration::from_millis(200));
         taken = before.free.saturating_sub(guest.memory(false)?.free);
         if taken >= take - take / 10 {
-            break;
-        }
-    }
-    machine.set_balloon_target(full)?;
-    let held = before.free - taken;
-    let began = Instant::now();
-    while began.elapsed() < HAND_OVER {
-        std::thread::sleep(Duration::from_millis(200));
-        if guest.memory(false)?.free >= held + taken - taken / 10 {
             break;
         }
     }
