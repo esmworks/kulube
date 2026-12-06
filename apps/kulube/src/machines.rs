@@ -7,7 +7,7 @@ use kulube_protocol::Exec;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
-use std::os::unix::net::UnixStream;
+use crate::local::UnixStream;
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -42,7 +42,7 @@ pub enum Control {
     Exec(Exec),
     /// Shuts the machine down, giving its processes `grace_secs` to end.
     Stop { grace_secs: u32 },
-    /// Gives the memory the guest does not use back to the Mac; answered with a line saying how much.
+    /// Gives the memory the guest does not use back to the host; answered with a line saying how much.
     Reclaim,
 }
 
@@ -51,7 +51,7 @@ pub fn dir(name: &str) -> PathBuf {
 }
 
 pub fn root_disk(name: &str) -> PathBuf {
-    dir(name).join("root.raw")
+    dir(name).join(format!("root.{}", crate::disk::EXT))
 }
 
 pub fn log(name: &str) -> PathBuf {
@@ -59,10 +59,10 @@ pub fn log(name: &str) -> PathBuf {
 }
 
 pub fn volume_disk(volume: &str) -> PathBuf {
-    paths::home().join("volumes").join(format!("{volume}.raw"))
+    paths::home().join("volumes").join(format!("{volume}.{}", crate::disk::EXT))
 }
 
-/// The machine's socket. Unix socket paths are short (104 bytes on macOS), so it is named by the start of the id in a
+/// The machine's socket. Unix socket paths are short (104 bytes on macOS, 108 on Linux and Windows), so it is named by the start of the id in a
 /// folder of its own rather than kept in the machine's folder.
 pub fn socket(config: &Config) -> PathBuf {
     paths::home().join("s").join(format!("{}.sock", &config.id[..16]))
@@ -147,7 +147,7 @@ pub fn stop(config: &Config, grace_secs: u32) -> Result<()> {
 /// A fresh id: random bytes from the system, in hexadecimal.
 pub fn new_id() -> Result<String> {
     let mut bytes = [0u8; 32];
-    std::fs::File::open("/dev/urandom")?.read_exact(&mut bytes)?;
+    getrandom::fill(&mut bytes).map_err(|e| anyhow::anyhow!("the system gave no random bytes: {e}"))?;
     Ok(crate::oci::hex(&bytes))
 }
 

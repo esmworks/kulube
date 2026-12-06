@@ -44,7 +44,8 @@ fn disk_mounts() -> Vec<String> {
         .filter_map(|line| {
             let mut fields = line.split_whitespace();
             let (source, target, kind) = (fields.next()?, fields.next()?, fields.next()?);
-            (source.starts_with("/dev/vd") && kind == "ext4").then(|| target.to_string())
+            ((source.starts_with("/dev/vd") || source.starts_with("/dev/sd")) && kind == "ext4")
+                .then(|| target.to_string())
         })
         .collect()
 }

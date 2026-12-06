@@ -1,16 +1,15 @@
 //! Building an image from a Dockerfile: the base image's disk is cloned, a machine boots with it as its root and the
-//! internet through the Mac, and each step runs there through the agent. The disk it leaves is the image.
+//! internet through the host, and each step runs there through the agent. The disk it leaves is the image.
 
 use crate::dockerfile::{self, Step, substitute};
 use crate::guest::Guest;
 use crate::images::{self, Image};
 use crate::oci::{Config, hex};
-use crate::{base, initramfs, paths, vm};
+use crate::{base, disk, initramfs, paths, vm};
 use anyhow::{Context, Result, anyhow, bail};
 use kulube_protocol::Exec;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
-use std::ffi::CString;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -37,8 +36,8 @@ pub fn build(request: &Request) -> Result<String> {
     }
 
     let scratch = base::tempfile_dir()?;
-    let disk = scratch.join("disk.raw");
-    clone(&base.disk, &disk)?;
+    let disk = scratch.join(format!("disk.{}", disk::EXT));
+    disk::clone(&base.disk, &disk)?;
     let initrd = scratch.join("initrd.cpio");
     initramfs::write_with_agent(&paths::agent()?, &initrd)?;
     let result = run_steps(request, &file, base.pulled.config.clone(), &initrd, &disk);
@@ -68,7 +67,7 @@ fn run_steps(
     let spec = vm::Spec {
         kernel: &kernel,
         initrd,
-        command_line: "console=hvc0 loglevel=4 ip=dhcp kulube.root=/dev/vda kulube.shm=1g",
+        command_line: &vm::command_line(1, &format!("ip=dhcp kulube.root={} kulube.shm=1g", vm::disk_name(0))),
         memory_mb: request.memory_mb,
         cpus: request.cpus,
         disks: &disks,
@@ -235,17 +234,6 @@ fn collect(root: &Path, dir: &Path, out: &mut Vec<(String, Vec<u8>)>) -> Result<
         } else {
             out.push((name, std::fs::read(&path)?));
         }
-    }
-    Ok(())
-}
-
-/// A copy-on-write clone: instant, and it takes room only where the copy comes to differ.
-pub fn clone(from: &Path, to: &Path) -> Result<()> {
-    let (from_c, to_c) =
-        (CString::new(from.as_os_str().as_encoded_bytes())?, CString::new(to.as_os_str().as_encoded_bytes())?);
-    if unsafe { libc::clonefile(from_c.as_ptr(), to_c.as_ptr(), 0) } != 0 {
-        let e = std::io::Error::last_os_error();
-        bail!("{} could not be cloned to {}: {e}", from.display(), to.display());
     }
     Ok(())
 }

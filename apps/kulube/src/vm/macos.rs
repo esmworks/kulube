@@ -18,11 +18,35 @@ use objc2_virtualization::{
     VZVirtioTraditionalMemoryBalloonDeviceConfiguration, VZVirtualMachine, VZVirtualMachineConfiguration,
     VZVirtualMachineState,
 };
-use std::os::fd::{FromRawFd, OwnedFd};
+use super::Spec;
+use std::fs::File;
+use std::os::fd::{AsRawFd, FromRawFd};
 use std::path::Path;
 use std::sync::Mutex;
 use std::sync::mpsc;
 use std::time::Duration;
+
+/// What the kernel needs to know of this host: its console is the machine's virtio console, which goes to this
+/// process's error output.
+pub const BOOT_ARGS: &str = "console=hvc0";
+
+/// A connection to a port of the guest.
+pub type Stream = File;
+
+/// The device of the disk at `index` as the guest names it: virtio disks are named in the order they are attached.
+pub fn disk_name(index: usize) -> String {
+    format!("/dev/vd{}", (b'a' + index as u8) as char)
+}
+
+/// The device of a machine's only disk.
+pub fn sole_disk() -> &'static str {
+    "/dev/vda"
+}
+
+/// Ends both directions of a connection, so that a thread reading from it sees its end.
+pub fn shutdown(stream: &Stream) {
+    unsafe { libc::shutdown(stream.as_raw_fd(), libc::SHUT_RDWR) };
+}
 
 /// A value that is only touched on the machine's queue. The framework's objects are not `Send`; the queue is what
 /// makes using them from there safe.
@@ -35,26 +59,6 @@ impl<T> OnQueue<T> {
     fn get(&self) -> &T {
         &self.0
     }
-}
-
-pub struct Spec<'a> {
-    pub kernel: &'a Path,
-    pub initrd: &'a Path,
-    pub command_line: &'a str,
-    pub memory_mb: u64,
-    pub cpus: usize,
-    /// Raw disk images, in order: the first is `/dev/vda` inside.
-    pub disks: &'a [Disk<'a>],
-    /// Whether the machine can reach the internet through the Mac (NAT; nothing reaches the machine from outside).
-    pub network: bool,
-    /// The network card's address, `xx:xx:xx:xx:xx:xx`; a random one when not given. The Mac's DHCP server gives the
-    /// same address the same IP, so a machine that keeps its card keeps its IP.
-    pub mac: Option<&'a str>,
-}
-
-pub struct Disk<'a> {
-    pub path: &'a Path,
-    pub read_only: bool,
 }
 
 pub struct Machine {
@@ -102,8 +106,8 @@ impl Machine {
     }
 
     /// Connects to `port` of the guest; fails at once when nothing listens there yet.
-    pub fn connect(&self, port: u32) -> Result<OwnedFd> {
-        let (tx, rx) = mpsc::channel::<Result<OwnedFd, String>>();
+    pub fn connect(&self, port: u32) -> Result<Stream> {
+        let (tx, rx) = mpsc::channel::<Result<Stream, String>>();
         let vm = &self.vm;
         self.queue.exec_sync(move || {
             let devices = unsafe { vm.lock().unwrap().0.socketDevices() };
@@ -124,7 +128,7 @@ impl Machine {
                         if fd < 0 {
                             Err(std::io::Error::last_os_error().to_string())
                         } else {
-                            Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+                            Ok(unsafe { File::from_raw_fd(fd) })
                         }
                     }
                     _ => Err(described(error).err().unwrap_or_else(|| "no connection".into())),
@@ -136,6 +140,11 @@ impl Machine {
         rx.recv_timeout(Duration::from_secs(10))
             .context("the machine did not answer the connection")?
             .map_err(|e| anyhow!("{e}"))
+    }
+
+    /// Whether the guest hands the pages it frees to the Mac by itself; the framework's balloon is the only way.
+    pub fn reports_free_pages(&self) -> bool {
+        false
     }
 
     /// The memory the machine was made with.

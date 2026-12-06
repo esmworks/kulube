@@ -8,13 +8,16 @@ license.workspace = true
 [dependencies]
 anyhow.workspace = true
 flate2 = "1.1.11"
+getrandom = "0.3"
 kulube-protocol = { version = "0.0.1", path = "../../crates/protocol" }
-libc.workspace = true
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 sha2 = "0.11.3"
 tar = "0.4.46"
 ureq = { version = "3.6.0", features = ["json"] }
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
@@ -22,3 +25,7 @@ objc2-foundation = "0.3"
 objc2-virtualization = "0.3"
 block2 = "0.6"
 dispatch2 = "0.3"
+
+[target."cfg(windows)".dependencies]
+uds_windows = "1"
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_HostComputeSystem", "Win32_System_HostComputeNetwork", "Win32_Networking_WinSock", "Win32_Storage_Vhd", "Win32_Security", "Win32_System_IO", "Win32_System_Threading"] }

@@ -1,5 +1,6 @@
 //! The images kulube has built: each is an ext4 disk file and a record of its settings, named by its id, and tags point
-//! at ids. Machines are later made from the disk as a copy-on-write clone.
+//! at ids. Machines are later made from the disk as a copy-on-write clone. On Windows that clone is a differencing disk
+//! whose parent is the image's disk, so the disk of an image no tag names stays until no machine is made from it.
 
 use crate::oci::Config;
 use crate::paths;
@@ -24,7 +25,7 @@ fn dir() -> PathBuf {
 }
 
 pub fn disk_path(id: &str) -> PathBuf {
-    dir().join(format!("{}.raw", id.trim_start_matches("sha256:")))
+    dir().join(format!("{}.{}", id.trim_start_matches("sha256:"), crate::disk::EXT))
 }
 
 fn record_path(id: &str) -> PathBuf {
@@ -74,7 +75,13 @@ pub fn find(name: &str) -> Result<Option<Image>> {
 /// is deleted when no other tag names it, since nothing else can reach it and it holds gigabytes.
 pub fn keep(image: &Image, disk: &std::path::Path, tag: &str) -> Result<()> {
     std::fs::create_dir_all(dir())?;
-    std::fs::rename(disk, disk_path(&image.id))?;
+    if disk_path(&image.id).is_file() {
+        // The id is a hash of what the image is made from, so the disk kept under it holds the same files; it stays,
+        // since machines may be made from it.
+        std::fs::remove_file(disk)?;
+    } else {
+        std::fs::rename(disk, disk_path(&image.id))?;
+    }
     write_atomically(&record_path(&image.id), &serde_json::to_vec_pretty(image)?)?;
     name(&image.id, tag)
 }
@@ -108,8 +115,7 @@ pub fn remove(name: &str) -> Result<Option<String>> {
     write_atomically(&tags_path(), &serde_json::to_vec_pretty(&tags)?)?;
     let known = disk_path(&id).is_file() || record_path(&id).is_file();
     if !tags.values().any(|kept| *kept == id) {
-        let _ = std::fs::remove_file(disk_path(&id));
-        let _ = std::fs::remove_file(record_path(&id));
+        forget(&id)?;
     }
     Ok(known.then_some(id))
 }
@@ -120,8 +126,44 @@ pub fn name(id: &str, tag: &str) -> Result<()> {
     let previous = tags.insert(normalize(tag), id.to_owned());
     write_atomically(&tags_path(), &serde_json::to_vec_pretty(&tags)?)?;
     if let Some(old) = previous.filter(|old| old != id && !tags.values().any(|kept| kept == old)) {
-        let _ = std::fs::remove_file(disk_path(&old));
-        let _ = std::fs::remove_file(record_path(&old));
+        forget(&old)?;
     }
     Ok(())
+}
+
+/// Deletes an image no tag names: its record, and its disk unless a machine's disk depends on it.
+fn forget(id: &str) -> Result<()> {
+    let _ = std::fs::remove_file(record_path(id));
+    if !disk_needed(id)? {
+        let _ = std::fs::remove_file(disk_path(id));
+    }
+    Ok(())
+}
+
+/// Deletes the disk of an image that was forgotten while a machine depended on it, once none does.
+pub fn collect(id: &str) -> Result<()> {
+    if !record_path(id).is_file() && !disk_needed(id)? {
+        let _ = std::fs::remove_file(disk_path(id));
+    }
+    Ok(())
+}
+
+/// Whether a machine's disk is a differencing disk of this image's.
+#[cfg(windows)]
+fn disk_needed(id: &str) -> Result<bool> {
+    let Ok(folders) = std::fs::read_dir(paths::home().join("machines")) else { return Ok(false) };
+    for folder in folders.flatten() {
+        if let Some(config) = crate::machines::load(&folder.file_name().to_string_lossy())?
+            && config.image_id == id
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Machines' disks are clones of their own elsewhere, so no image disk is needed by one.
+#[cfg(not(windows))]
+fn disk_needed(_id: &str) -> Result<bool> {
+    Ok(false)
 }

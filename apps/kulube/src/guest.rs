@@ -1,10 +1,9 @@
 //! Talking to the agent inside a running machine: running a process there with its input and outputs, and shutting
 //! the machine down cleanly.
 
-use crate::vm::Machine;
+use crate::vm::{Machine, Stream};
 use anyhow::{Context, Result, anyhow, bail};
 use kulube_protocol::{Exec, PORT, Request, frame, read_frame, write_frame, write_request};
-use std::fs::File;
 use std::io::{Read, Write};
 use std::time::{Duration, Instant};
 
@@ -57,8 +56,8 @@ impl<'a> Guest<'a> {
         }
     }
 
-    pub fn open(&self, request: &Request) -> Result<File> {
-        let mut stream = File::from(self.machine.connect(PORT)?);
+    pub fn open(&self, request: &Request) -> Result<Stream> {
+        let mut stream = self.machine.connect(PORT)?;
         write_request(&mut stream, request)?;
         Ok(stream)
     }

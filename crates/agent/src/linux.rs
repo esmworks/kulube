@@ -39,7 +39,7 @@ pub fn run() -> ! {
         hostname: param("kulube.hostname"),
         volumes: param("kulube.volumes")
             .map(|v| {
-                v.split(',').filter_map(|p| p.split_once(':')).map(|(d, p)| (d.to_string(), p.to_string())).collect()
+                v.split(',').filter_map(|p| p.split_once(":/")).map(|(d, p)| (d.to_string(), format!("/{p}"))).collect()
             })
             .unwrap_or_default(),
     };
@@ -48,8 +48,11 @@ pub fn run() -> ! {
     {
         eprintln!("kulube-agent: the host name is not set: {}", io::Error::last_os_error());
     }
+    if let Some(count) = param("kulube.disks").and_then(|n| n.parse().ok()) {
+        wait_for_disks(count);
+    }
     if let Some(device) = param("kulube.root")
-        && let Err(e) = switch_root(&device, &options)
+        && let Err(e) = resolve(&device).and_then(|device| switch_root(&device, &options))
     {
         eprintln!("kulube-agent: {device} could not become the root: {e}");
     }
@@ -63,6 +66,52 @@ pub fn run() -> ! {
         }
         // PID 1 must never return, or the kernel panics: wait and listen again.
         std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+}
+
+/// How long the disks have to appear. Virtio disks are there when the kernel starts this program; disks on a Hyper-V
+/// SCSI controller are found by the kernel a little later, while it already runs.
+const DISKS_APPEAR: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The block devices that are disks of the machine: virtio (`vda`) or SCSI (`sda`).
+fn disks() -> Vec<String> {
+    let Ok(entries) = std::fs::read_dir("/sys/block") else { return Vec::new() };
+    entries
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .filter(|name| name.starts_with("vd") || name.starts_with("sd"))
+        .collect()
+}
+
+/// Waits until the machine has `count` disks, so that the host's processes find every disk it attached.
+fn wait_for_disks(count: usize) {
+    let began = std::time::Instant::now();
+    while disks().len() < count {
+        if began.elapsed() > DISKS_APPEAR {
+            eprintln!("kulube-agent: {} of {count} disks appeared", disks().len());
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// The device file of a disk the host names: a path as it is, or `lun:N`, the disk on SCSI logical unit N. SCSI disks
+/// are named in the order the kernel finds them, which is not the order they were attached in, so the host names
+/// them by unit.
+pub fn resolve(name: &str) -> io::Result<String> {
+    let Some(unit) = name.strip_prefix("lun:") else { return Ok(name.to_string()) };
+    let began = std::time::Instant::now();
+    loop {
+        for disk in disks() {
+            let address = std::fs::read_link(format!("/sys/block/{disk}/device")).ok();
+            let lun = address.as_ref().and_then(|a| a.file_name()?.to_str()?.rsplit(':').next().map(str::to_string));
+            if lun.as_deref() == Some(unit) {
+                return Ok(format!("/dev/{disk}"));
+            }
+        }
+        if began.elapsed() > DISKS_APPEAR {
+            return Err(io::Error::new(io::ErrorKind::NotFound, format!("no disk on {name}")));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
     }
 }
 
@@ -107,7 +156,7 @@ fn switch_root(device: &str, options: &Options) -> io::Result<()> {
 /// folder, as a container's named volume does, so a home folder keeps the image's settings.
 fn volume(new: &str, index: usize, disk: &str, folder: &str) -> io::Result<()> {
     let staging = format!("/kulube-volumes/{index}");
-    mount(disk, &staging, "ext4", 0, "noinit_itable")?;
+    mount(&resolve(disk)?, &staging, "ext4", 0, "noinit_itable")?;
     let target = format!("{new}{folder}");
     std::fs::create_dir_all(&target)?;
     let empty = std::fs::read_dir(&staging)?.filter_map(|e| e.ok()).all(|e| e.file_name() == "lost+found");

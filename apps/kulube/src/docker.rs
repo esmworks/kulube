@@ -3,7 +3,7 @@
 //! running"). Only what openrustbot uses is here; anything else is refused.
 
 use crate::machines::{self, Config, Control};
-use crate::{base, build, images, paths};
+use crate::{base, disk, images, paths};
 use anyhow::{Context, Result, anyhow, bail};
 use kulube_protocol::{Exec, frame, read_frame, write_frame};
 use std::collections::BTreeMap;
@@ -75,7 +75,7 @@ fn now() -> u64 {
 pub fn version(args: &[String]) -> Result<()> {
     let args = Args::parse(args, &["--format", "-f"])?;
     if !crate::vm::Machine::supported() {
-        bail!("this Mac cannot run virtual machines");
+        bail!("this computer cannot run virtual machines");
     }
     paths::kernel()?;
     paths::agent()?;
@@ -161,7 +161,7 @@ pub fn run(args: &[String]) -> Result<()> {
             spec.split_once(':').with_context(|| format!("-v {spec}: a volume name and a folder"))?;
         let folder = folder.split(':').next().unwrap_or(folder);
         if volume.starts_with('/') || volume.starts_with('.') {
-            bail!("-v {spec}: only named volumes are supported, not folders of the Mac");
+            bail!("-v {spec}: only named volumes are supported, not folders of the host");
         }
         if !machines::valid_name(volume) || !folder.starts_with('/') {
             bail!("-v {spec} is not a named volume and a folder");
@@ -195,7 +195,7 @@ pub fn run(args: &[String]) -> Result<()> {
         created: now(),
     };
     std::fs::create_dir_all(machines::dir(&name))?;
-    build::clone(&images::disk_path(&image.id), &machines::root_disk(&name))?;
+    disk::clone(&images::disk_path(&image.id), &machines::root_disk(&name))?;
     machines::save(&config)?;
     if let Err(e) = boot(&config) {
         let _ = std::fs::remove_dir_all(machines::dir(&name));
@@ -216,36 +216,29 @@ fn import(name: &str) -> Result<images::Image> {
         created: now(),
     };
     let scratch = base::tempfile_dir()?;
-    let disk = scratch.join("disk.raw");
-    build::clone(&base.disk, &disk)?;
-    images::keep(&image, &disk, name)?;
+    let copy = scratch.join(format!("disk.{}", disk::EXT));
+    disk::clone(&base.disk, &copy)?;
+    images::keep(&image, &copy, name)?;
     let _ = std::fs::remove_dir_all(scratch);
     Ok(image)
 }
 
 /// Starts the machine's background process and waits until it answers, or reports why it did not.
 fn boot(config: &Config) -> Result<()> {
-    use std::os::unix::process::CommandExt;
     let log = std::fs::File::create(machines::log(&config.name))?;
-    let mut child = std::process::Command::new(std::env::current_exe()?)
-        .args(["machine-process", &config.name])
-        .stdin(std::process::Stdio::null())
-        .stdout(log.try_clone()?)
-        .stderr(log)
-        .process_group(0)
-        .spawn()?;
+    let mut child = crate::apart::spawn(&std::env::current_exe()?, &["machine-process", &config.name], &log)?;
     let began = std::time::Instant::now();
     loop {
         if machines::running(config) {
             return Ok(());
         }
-        if let Some(status) = child.try_wait()? {
+        if let Some(status) = child.ended()? {
             let log = std::fs::read_to_string(machines::log(&config.name)).unwrap_or_default();
             let said: Vec<&str> = log.lines().filter(|l| l.starts_with("kulube")).collect();
             bail!("the machine did not start ({status}): {}", said.last().copied().unwrap_or("no word from it"));
         }
         if began.elapsed() > START {
-            let _ = child.kill();
+            child.kill();
             bail!("the machine did not start in {} seconds", START.as_secs());
         }
         std::thread::sleep(Duration::from_millis(50));
@@ -354,6 +347,7 @@ pub fn rm(args: &[String]) -> Result<()> {
             machines::stop(&config, 0)?;
         }
         std::fs::remove_dir_all(machines::dir(name))?;
+        images::collect(&config.image_id)?;
         println!("{name}");
     }
     Ok(())

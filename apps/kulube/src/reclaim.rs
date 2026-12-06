@@ -1,8 +1,8 @@
-//! Giving the Mac back the memory a running machine's guest does not use. A virtual machine keeps every page its guest
+//! Giving the host back the memory a running machine's guest does not use. A virtual machine keeps every page its guest
 //! has touched, page cache included, so a desktop that once opened a browser holds nearly all its memory until it
-//! stops. Once a minute an idle guest drops its clean page cache (its disks are files the Mac caches already) and the
+//! stops. Once a minute an idle guest drops its clean page cache (its disks are files the host caches already) and the
 //! balloon takes its free pages but a margin, and keeps them: pages a balloon lets go of are soon touched again by the
-//! guest, and the Mac holds them again. Every second the guest's spare memory (free pages and the page cache no process
+//! guest, and the host holds them again. Every second the guest's spare memory (free pages and the page cache no process
 //! maps) is read, and when it runs low the balloon gives pages back, before Linux has to evict pages in use. A guest that
 //! needs memory faster than that takes the balloon's pages itself: the device lets it when it runs out.
 
@@ -53,7 +53,7 @@ pub fn spawn(machine: Arc<Machine>) {
             if last_round.elapsed() >= ROUND_EVERY {
                 last_round = Instant::now();
                 match round(&machine) {
-                    Ok(Some(given)) => eprintln!("kulube: gave {} MB back to the Mac", given >> 20),
+                    Ok(Some(given)) => eprintln!("kulube: gave {} MB back to the host", given >> 20),
                     Ok(None) => {}
                     Err(e) => eprintln!("kulube: memory was not given back: {e:#}"),
                 }
@@ -79,9 +79,18 @@ fn watch(machine: &Machine) -> Result<()> {
     Ok(())
 }
 
-/// One round: the balloon takes the guest's free memory but `KEEP`; the bytes the guest handed over, if any.
+/// One round: the balloon takes the guest's free memory but `KEEP`; the bytes the guest handed over, if any. A guest that
+/// hands its freed pages to the host by itself only drops its page cache, and the round gives the bytes that freed.
 pub fn round(machine: &Machine) -> Result<Option<u64>> {
     let guest = Guest::wait(machine, Duration::from_secs(5))?;
+    if machine.reports_free_pages() {
+        let before = guest.memory(false)?;
+        if before.load >= BUSY {
+            return Ok(None);
+        }
+        let freed = guest.memory(true)?.free.saturating_sub(before.free);
+        return Ok((freed >= WORTH).then_some(freed));
+    }
     let (before, take) = {
         let mut held = HELD.lock().unwrap();
         if guest.memory(false)?.load >= BUSY {

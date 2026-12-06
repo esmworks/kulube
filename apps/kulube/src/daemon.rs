@@ -5,13 +5,12 @@
 
 use crate::guest::Guest;
 use crate::machines::{self, Config, Control};
-use crate::{base, build, initramfs, paths, vm};
+use crate::local::{UnixListener, UnixStream};
+use crate::{base, disk, initramfs, paths, vm};
 use anyhow::{Context, Result, anyhow, bail};
 use kulube_protocol::{Exec, PORT, Request, write_request};
-use std::fs::File;
 use std::io::{Read, Write};
 use std::net::Shutdown;
-use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
@@ -34,22 +33,21 @@ pub fn run(name: &str) -> Result<()> {
     for (index, (volume, folder)) in config.volumes.iter().enumerate() {
         let disk = machines::volume_disk(volume);
         if !disk.is_file() {
-            build::clone(&base::blank_volume()?, &disk)?;
+            disk::clone(&base::blank_volume()?, &disk)?;
         }
         disk_paths.push(disk);
-        mounts.push(format!("/dev/vd{}:{folder}", (b'b' + index as u8) as char));
+        mounts.push(format!("{}:{folder}", vm::disk_name(index + 1)));
     }
     let disks: Vec<vm::Disk> = disk_paths.iter().map(|path| vm::Disk { path, read_only: false }).collect();
-    let mut command_line = format!(
-        "console=hvc0 loglevel=4 kulube.root=/dev/vda kulube.shm={} kulube.hostname={}",
-        config.shm, config.hostname
-    );
+    let mut rest =
+        format!("kulube.root={} kulube.shm={} kulube.hostname={}", vm::disk_name(0), config.shm, config.hostname);
     if config.network {
-        command_line.push_str(" ip=dhcp");
+        rest.push_str(" ip=dhcp");
     }
     if !mounts.is_empty() {
-        command_line.push_str(&format!(" kulube.volumes={}", mounts.join(",")));
+        rest.push_str(&format!(" kulube.volumes={}", mounts.join(",")));
     }
+    let command_line = vm::command_line(disks.len(), &rest);
     let kernel = paths::kernel()?;
     let mac = machines::mac(&config);
     let spec = vm::Spec {
@@ -127,7 +125,7 @@ fn serve(
     };
     match control {
         Control::Exec(exec) => {
-            let mut agent = File::from(machine.connect(PORT)?);
+            let mut agent = machine.connect(PORT)?;
             write_request(&mut agent, &Request::Exec(exec))?;
             relay(client, agent)
         }
@@ -175,12 +173,12 @@ fn shut_down_or_cut(machine: &Arc<vm::Machine>, grace_secs: u32) -> Result<()> {
 
 /// Passes bytes both ways between a client and the agent until the agent closes (the process ended) or the client
 /// goes away, which the agent takes as the end of the process.
-fn relay(client: UnixStream, agent: File) -> Result<()> {
+fn relay(client: UnixStream, agent: vm::Stream) -> Result<()> {
     let mut to_agent = agent.try_clone()?;
     let mut from_client = client.try_clone()?;
     let upward = std::thread::spawn(move || {
         let _ = std::io::copy(&mut from_client, &mut to_agent);
-        unsafe { libc::shutdown(std::os::fd::AsRawFd::as_raw_fd(&to_agent), libc::SHUT_RDWR) };
+        vm::shutdown(&to_agent);
     });
     let mut from_agent = agent;
     let mut to_client = client;

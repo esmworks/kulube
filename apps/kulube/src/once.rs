@@ -3,7 +3,7 @@
 
 use crate::guest::{Guest, print};
 use crate::images;
-use crate::{base, build, initramfs, paths, vm};
+use crate::{base, disk, initramfs, paths, vm};
 use anyhow::{Context, Result, anyhow};
 use kulube_protocol::Exec;
 use std::time::Duration;
@@ -18,8 +18,8 @@ pub fn run(args: &[String]) -> Result<i32> {
         command.to_vec()
     };
     let scratch = base::tempfile_dir()?;
-    let disk = scratch.join("disk.raw");
-    build::clone(&images::disk_path(&image.id), &disk)?;
+    let disk = scratch.join(format!("disk.{}", disk::EXT));
+    disk::clone(&images::disk_path(&image.id), &disk)?;
     let initrd = scratch.join("initrd.cpio");
     initramfs::write_with_agent(&paths::agent()?, &initrd)?;
     let kernel = paths::kernel()?;
@@ -27,7 +27,7 @@ pub fn run(args: &[String]) -> Result<i32> {
     let spec = vm::Spec {
         kernel: &kernel,
         initrd: &initrd,
-        command_line: "console=hvc0 loglevel=4 ip=dhcp kulube.root=/dev/vda",
+        command_line: &vm::command_line(1, &format!("ip=dhcp kulube.root={}", vm::disk_name(0))),
         memory_mb: 2048,
         cpus: 2,
         disks: &disks,

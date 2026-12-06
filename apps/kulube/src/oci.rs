@@ -109,7 +109,7 @@ struct ImageJson {
     config: Config,
 }
 
-/// Pulls the linux/arm64 variant of `reference` into `blobs`.
+/// Pulls the variant of `reference` for Linux on this processor into `blobs`.
 pub fn pull(reference: &Reference, blobs: &Path) -> Result<Pulled> {
     let client = Client::new(reference);
     let (bytes, digest) = client.manifest(&reference.version)?;
@@ -119,8 +119,8 @@ pub fn pull(reference: &Reference, blobs: &Path) -> Result<Pulled> {
         let chosen = manifest
             .manifests
             .iter()
-            .find(|m| m.platform.as_ref().is_some_and(|p| p.os == "linux" && p.architecture == "arm64"))
-            .ok_or_else(|| anyhow!("the image has no linux/arm64 variant"))?;
+            .find(|m| m.platform.as_ref().is_some_and(|p| p.os == "linux" && p.architecture == crate::arch::IMAGE))
+            .ok_or_else(|| anyhow!("the image has no linux/{} variant", crate::arch::IMAGE))?;
         let (bytes, platform_digest) = client.manifest(&chosen.digest)?;
         manifest = serde_json::from_slice(&bytes).context("the platform manifest is not readable")?;
         digest = platform_digest;

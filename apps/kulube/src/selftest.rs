@@ -3,7 +3,7 @@
 
 use crate::guest::Guest;
 use crate::images;
-use crate::{base, build, initramfs, paths, vm};
+use crate::{base, disk, initramfs, paths, vm};
 use anyhow::{Context, Result, anyhow, bail};
 use kulube_protocol::{Exec, Request};
 use std::time::Duration;
@@ -12,8 +12,8 @@ pub fn run(args: &[String]) -> Result<()> {
     let name = args.first().context("kulube selftest needs an image")?;
     let image = images::find(name)?.ok_or_else(|| anyhow!("No such image: {name}"))?;
     let scratch = base::tempfile_dir()?;
-    let disk = scratch.join("disk.raw");
-    build::clone(&images::disk_path(&image.id), &disk)?;
+    let disk = scratch.join(format!("disk.{}", disk::EXT));
+    disk::clone(&images::disk_path(&image.id), &disk)?;
     let initrd = scratch.join("initrd.cpio");
     initramfs::write_with_agent(&paths::agent()?, &initrd)?;
     let kernel = paths::kernel()?;
@@ -21,7 +21,7 @@ pub fn run(args: &[String]) -> Result<()> {
     let spec = vm::Spec {
         kernel: &kernel,
         initrd: &initrd,
-        command_line: "console=hvc0 loglevel=4 kulube.root=/dev/vda",
+        command_line: &vm::command_line(1, &format!("kulube.root={}", vm::disk_name(0))),
         memory_mb: 1024,
         cpus: 2,
         disks: &disks,

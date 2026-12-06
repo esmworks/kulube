@@ -29,8 +29,8 @@ pub enum Request {
     },
     /// Reports the guest's memory as `/proc/meminfo` gives it, with a `Load1:` line holding the one-minute load
     /// average, in one output frame and an exit frame. With
-    /// `drop_caches` the clean page cache is dropped first: the disks are files the Mac caches already, so a second
-    /// copy in the guest only holds memory the Mac could use.
+    /// `drop_caches` the clean page cache is dropped first: the disks are files the host caches already, so a second
+    /// copy in the guest only holds memory the host could use.
     Memory {
         #[serde(default)]
         drop_caches: bool,
