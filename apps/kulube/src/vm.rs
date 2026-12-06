@@ -59,7 +59,7 @@ pub struct Machine {
 }
 
 impl Machine {
-    fn supported() -> bool {
+    pub fn supported() -> bool {
         unsafe { VZVirtualMachine::isSupported() }
     }
 

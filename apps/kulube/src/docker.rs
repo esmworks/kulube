@@ -3,7 +3,7 @@
 //! running"). Only what openrustbot uses is here; anything else is refused.
 
 use crate::machines::{self, Config, Control};
-use crate::{base, build, images};
+use crate::{base, build, images, paths};
 use anyhow::{Context, Result, anyhow, bail};
 use kulube_protocol::{Exec, frame, read_frame, write_frame};
 use std::collections::BTreeMap;
@@ -70,8 +70,15 @@ fn now() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
+/// The version, once kulube can make machines: the question a caller asks to learn whether the engine is there, as
+/// `docker version` fails while docker's daemon is down.
 pub fn version(args: &[String]) -> Result<()> {
     let args = Args::parse(args, &["--format", "-f"])?;
+    if !crate::vm::Machine::supported() {
+        bail!("this Mac cannot run virtual machines");
+    }
+    paths::kernel()?;
+    paths::agent()?;
     let version = env!("CARGO_PKG_VERSION");
     match args.one(&["--format", "-f"]).as_deref().map(str::trim) {
         None | Some("{{.Server.Version}}") | Some("{{.Client.Version}}") => println!("{version}"),

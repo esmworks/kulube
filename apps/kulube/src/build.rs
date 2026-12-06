@@ -30,6 +30,11 @@ pub fn build(request: &Request) -> Result<String> {
     eprintln!("kulube: FROM {}", file.from);
     let base = base::get(&file.from)?;
     let id = format!("sha256:{}", identity(&base.pulled.digest, &text, request.context)?);
+    if images::by_id(&id)?.is_some() {
+        eprintln!("kulube: the same base, Dockerfile and files made {id} before; it is named {}", request.tag);
+        images::name(&id, request.tag)?;
+        return Ok(id);
+    }
 
     let scratch = base::tempfile_dir()?;
     let disk = scratch.join("disk.raw");

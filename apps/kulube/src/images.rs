@@ -76,10 +76,27 @@ pub fn keep(image: &Image, disk: &std::path::Path, tag: &str) -> Result<()> {
     std::fs::create_dir_all(dir())?;
     std::fs::rename(disk, disk_path(&image.id))?;
     write_atomically(&record_path(&image.id), &serde_json::to_vec_pretty(image)?)?;
+    name(&image.id, tag)
+}
+
+/// The image of this id, when it is kept with its disk.
+pub fn by_id(id: &str) -> Result<Option<Image>> {
+    if !disk_path(id).is_file() {
+        return Ok(None);
+    }
+    match std::fs::read(record_path(id)) {
+        Ok(bytes) => Ok(Some(serde_json::from_slice(&bytes)?)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Points the tag at a kept image; the image it named before goes when no other tag names it.
+pub fn name(id: &str, tag: &str) -> Result<()> {
     let mut tags = tags()?;
-    let previous = tags.insert(normalize(tag), image.id.clone());
+    let previous = tags.insert(normalize(tag), id.to_owned());
     write_atomically(&tags_path(), &serde_json::to_vec_pretty(&tags)?)?;
-    if let Some(old) = previous.filter(|old| *old != image.id && !tags.values().any(|id| id == old)) {
+    if let Some(old) = previous.filter(|old| old != id && !tags.values().any(|kept| kept == old)) {
         let _ = std::fs::remove_file(disk_path(&old));
         let _ = std::fs::remove_file(record_path(&old));
     }
