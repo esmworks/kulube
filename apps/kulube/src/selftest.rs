@@ -26,6 +26,7 @@ pub fn run(args: &[String]) -> Result<()> {
         cpus: 2,
         disks: &disks,
         network: false,
+        mac: None,
     };
     let machine = vm::Machine::new(&spec)?;
     machine.start()?;

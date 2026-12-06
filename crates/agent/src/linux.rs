@@ -54,6 +54,8 @@ pub fn run() -> ! {
         eprintln!("kulube-agent: {device} could not become the root: {e}");
     }
     crate::reaper::start();
+    crate::trim::start();
+    crate::dhcp::start();
     println!("kulube-agent: ready as pid {}", std::process::id());
     loop {
         if let Err(e) = serve() {

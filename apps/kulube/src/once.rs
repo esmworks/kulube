@@ -32,6 +32,7 @@ pub fn run(args: &[String]) -> Result<i32> {
         cpus: 2,
         disks: &disks,
         network: true,
+        mac: None,
     };
     let result = (|| -> Result<i32> {
         let machine = vm::Machine::new(&spec)?;

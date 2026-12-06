@@ -3,6 +3,8 @@
 //! network inside the machine.
 
 #[cfg(target_os = "linux")]
+mod dhcp;
+#[cfg(target_os = "linux")]
 mod exec;
 #[cfg(target_os = "linux")]
 mod lifecycle;
@@ -12,6 +14,8 @@ mod linux;
 mod memory;
 #[cfg(target_os = "linux")]
 mod reaper;
+#[cfg(target_os = "linux")]
+mod trim;
 
 #[cfg(target_os = "linux")]
 fn main() {

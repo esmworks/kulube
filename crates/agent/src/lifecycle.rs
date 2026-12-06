@@ -51,6 +51,7 @@ pub fn shutdown(grace: Duration) -> io::Result<()> {
     unsafe { libc::kill(-1, libc::SIGKILL) };
     wait_until_alone(Duration::from_millis(500));
     unsafe { libc::sync() };
+    crate::trim::all();
     for target in ["/dev/shm", "/dev/pts", "/etc/resolv.conf", "/etc/hosts", "/etc/hostname"] {
         let target = std::ffi::CString::new(target)?;
         unsafe { libc::umount2(target.as_ptr(), libc::MNT_DETACH) };

@@ -293,6 +293,47 @@ pub fn reclaim(args: &[String]) -> Result<()> {
     Ok(())
 }
 
+/// `rmi` and `image rm`. As docker, an image a machine was made from stays unless forced; the machine keeps working
+/// either way, since its disk is a copy of its own.
+pub fn rmi(args: &[String]) -> Result<()> {
+    let args = Args::parse(args, &[])?;
+    let force = args.has(&["-f", "--force"]);
+    let mut failed = false;
+    for name in &args.rest {
+        let Some(image) = images::find(name)? else {
+            eprintln!("Error response from daemon: No such image: {name}");
+            failed = true;
+            continue;
+        };
+        if !force && let Some(user) = machine_made_from(&image.id)? {
+            eprintln!(
+                "Error response from daemon: conflict: unable to remove repository reference \"{name}\" - container {user} is using its referenced image {}",
+                image.id
+            );
+            failed = true;
+            continue;
+        }
+        images::remove(name)?;
+        println!("Untagged: {name}");
+    }
+    if failed {
+        std::process::exit(1);
+    }
+    Ok(())
+}
+
+fn machine_made_from(id: &str) -> Result<Option<String>> {
+    let Ok(folders) = std::fs::read_dir(paths::home().join("machines")) else { return Ok(None) };
+    for folder in folders.flatten() {
+        if let Some(config) = machines::load(&folder.file_name().to_string_lossy())?
+            && config.image_id == id
+        {
+            return Ok(Some(config.name));
+        }
+    }
+    Ok(None)
+}
+
 pub fn rm(args: &[String]) -> Result<()> {
     let args = Args::parse(args, &[])?;
     let force = args.has(&["-f", "--force"]);

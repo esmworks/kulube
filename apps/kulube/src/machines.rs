@@ -68,6 +68,14 @@ pub fn socket(config: &Config) -> PathBuf {
     paths::home().join("s").join(format!("{}.sock", &config.id[..16]))
 }
 
+/// The machine's network card address, made from its id: the same on every start, locally administered and unicast.
+pub fn mac(config: &Config) -> String {
+    let byte = |at: usize| u8::from_str_radix(config.id.get(at * 2..at * 2 + 2).unwrap_or("00"), 16).unwrap_or(0);
+    let first = (byte(0) & 0xfc) | 0x02;
+    let rest: Vec<String> = (1..6).map(|at| format!("{:02x}", byte(at))).collect();
+    format!("{first:02x}:{}", rest.join(":"))
+}
+
 pub fn valid_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 128
@@ -172,6 +180,28 @@ mod tests {
         assert_eq!(megabytes("2GB").unwrap(), 2048);
         assert_eq!(megabytes("1073741824").unwrap(), 1024);
         assert!(megabytes("lots").is_err());
+    }
+
+    #[test]
+    fn a_machine_keeps_a_locally_administered_unicast_address() {
+        let config = Config {
+            id: "ffeeddccbbaa99".to_string() + &"0".repeat(50),
+            name: "x".into(),
+            image: String::new(),
+            image_id: String::new(),
+            labels: BTreeMap::new(),
+            hostname: String::new(),
+            memory_mb: 0,
+            cpus: 1,
+            shm: String::new(),
+            network: true,
+            env: vec![],
+            argv: vec![],
+            workdir: String::new(),
+            volumes: vec![],
+            created: 0,
+        };
+        assert_eq!(mac(&config), "fe:ee:dd:cc:bb:aa");
     }
 
     #[test]

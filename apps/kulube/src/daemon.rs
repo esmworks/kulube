@@ -49,6 +49,7 @@ pub fn run(name: &str) -> Result<()> {
         command_line.push_str(&format!(" kulube.volumes={}", mounts.join(",")));
     }
     let kernel = paths::kernel()?;
+    let mac = machines::mac(&config);
     let spec = vm::Spec {
         kernel: &kernel,
         initrd: &initrd,
@@ -57,6 +58,7 @@ pub fn run(name: &str) -> Result<()> {
         cpus: config.cpus,
         disks: &disks,
         network: config.network,
+        mac: Some(&mac),
     };
     let machine = Arc::new(vm::Machine::new(&spec)?);
     machine.start()?;

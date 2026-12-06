@@ -10,7 +10,7 @@ use objc2::rc::Retained;
 use objc2_foundation::{NSArray, NSError, NSFileHandle, NSString, NSURL};
 use objc2_virtualization::{
     VZDiskImageStorageDeviceAttachment, VZEntropyDeviceConfiguration, VZFileHandleSerialPortAttachment,
-    VZGenericPlatformConfiguration, VZLinuxBootLoader, VZMemoryBalloonDeviceConfiguration,
+    VZGenericPlatformConfiguration, VZLinuxBootLoader, VZMACAddress, VZMemoryBalloonDeviceConfiguration,
     VZNATNetworkDeviceAttachment, VZNetworkDeviceConfiguration, VZSerialPortConfiguration, VZSocketDeviceConfiguration,
     VZStorageDeviceConfiguration, VZVirtioBlockDeviceConfiguration, VZVirtioConsoleDeviceSerialPortConfiguration,
     VZVirtioEntropyDeviceConfiguration, VZVirtioNetworkDeviceConfiguration, VZVirtioSocketConnection,
@@ -47,6 +47,9 @@ pub struct Spec<'a> {
     pub disks: &'a [Disk<'a>],
     /// Whether the machine can reach the internet through the Mac (NAT; nothing reaches the machine from outside).
     pub network: bool,
+    /// The network card's address, `xx:xx:xx:xx:xx:xx`; a random one when not given. The Mac's DHCP server gives the
+    /// same address the same IP, so a machine that keeps its card keeps its IP.
+    pub mac: Option<&'a str>,
 }
 
 pub struct Disk<'a> {
@@ -245,6 +248,11 @@ fn configuration(spec: &Spec) -> Result<Retained<VZVirtualMachineConfiguration>>
         if spec.network {
             let net = VZVirtioNetworkDeviceConfiguration::new();
             net.setAttachment(Some(&VZNATNetworkDeviceAttachment::new()));
+            if let Some(mac) = spec.mac {
+                let address = VZMACAddress::initWithString(VZMACAddress::alloc(), &NSString::from_str(mac))
+                    .with_context(|| format!("{mac} is not a network card address"))?;
+                net.setMACAddress(&address);
+            }
             let net: &VZNetworkDeviceConfiguration = &net;
             config.setNetworkDevices(&NSArray::from_slice(&[net]));
         }

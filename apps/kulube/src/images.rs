@@ -91,6 +91,29 @@ pub fn by_id(id: &str) -> Result<Option<Image>> {
     }
 }
 
+/// Takes a name away: a tag, or an id with every tag that names it. The image itself goes once no tag names it.
+/// Gives the id the name stood for, or `None` when it named nothing.
+pub fn remove(name: &str) -> Result<Option<String>> {
+    let mut tags = tags()?;
+    let id = if name.starts_with("sha256:") {
+        let id = name.to_string();
+        tags.retain(|_, kept| *kept != id);
+        id
+    } else {
+        match tags.remove(&normalize(name)) {
+            Some(id) => id,
+            None => return Ok(None),
+        }
+    };
+    write_atomically(&tags_path(), &serde_json::to_vec_pretty(&tags)?)?;
+    let known = disk_path(&id).is_file() || record_path(&id).is_file();
+    if !tags.values().any(|kept| *kept == id) {
+        let _ = std::fs::remove_file(disk_path(&id));
+        let _ = std::fs::remove_file(record_path(&id));
+    }
+    Ok(known.then_some(id))
+}
+
 /// Points the tag at a kept image; the image it named before goes when no other tag names it.
 pub fn name(id: &str, tag: &str) -> Result<()> {
     let mut tags = tags()?;

@@ -73,6 +73,7 @@ fn run_steps(
         cpus: request.cpus,
         disks: &disks,
         network: true,
+        mac: None,
     };
     let machine = vm::Machine::new(&spec)?;
     machine.start()?;

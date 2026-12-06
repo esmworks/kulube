@@ -41,6 +41,7 @@ const USAGE: &str = "usage:
   kulube inspect --type container --format '{{.State.Running}} {{.Config.Image}}' NAME
   kulube exec [-i] [-w FOLDER] [-e K=V] NAME COMMAND...
   kulube volume rm [--force] VOLUME
+  kulube rmi [-f] IMAGE...                 (also: kulube image rm)
   kulube reclaim NAME                      give the memory the guest does not use back to the Mac now
   kulube version [--format '{{.Server.Version}}']
   kulube run-once IMAGE [COMMAND...]
@@ -82,6 +83,10 @@ fn main() {
         Some("machine-process") => daemon::run(rest.first().map(String::as_str).unwrap_or("")),
         Some("version") => docker::version(rest),
         Some("image") if rest.first().map(String::as_str) == Some("inspect") => inspect(&rest[1..]),
+        #[cfg(target_os = "macos")]
+        Some("image") if rest.first().map(String::as_str) == Some("rm") => docker::rmi(&rest[1..]),
+        #[cfg(target_os = "macos")]
+        Some("rmi") => docker::rmi(rest),
         Some("pull") => pull(rest),
         _ => {
             eprintln!("{USAGE}");

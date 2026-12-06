@@ -111,6 +111,7 @@ fn format_disk(disk: &std::path::Path, contents: Option<&Tree>) -> Result<()> {
         cpus: 2,
         disks: &disks,
         network: false,
+        mac: None,
     };
     let machine = vm::Machine::new(&spec)?;
     machine.start()?;
