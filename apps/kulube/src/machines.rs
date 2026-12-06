@@ -42,6 +42,8 @@ pub enum Control {
     Exec(Exec),
     /// Shuts the machine down, giving its processes `grace_secs` to end.
     Stop { grace_secs: u32 },
+    /// Gives the memory the guest does not use back to the Mac; answered with a line saying how much.
+    Reclaim,
 }
 
 pub fn dir(name: &str) -> PathBuf {

@@ -77,6 +77,7 @@ pub fn run(name: &str) -> Result<()> {
     }
 
     let listener = UnixListener::bind(&socket).context("the machine's socket could not be made")?;
+    crate::reclaim::spawn(machine.clone());
     let stopping = Arc::new(AtomicBool::new(false));
     {
         let machine = machine.clone();
@@ -125,6 +126,15 @@ fn serve(
             let mut agent = File::from(machine.connect(PORT)?);
             write_request(&mut agent, &Request::Exec(exec))?;
             relay(client, agent)
+        }
+        Control::Reclaim => {
+            let answer = match crate::reclaim::round(machine) {
+                Ok(Some(given)) => format!("gave {} MB back\n", given >> 20),
+                Ok(None) => "too little free memory to give back\n".to_owned(),
+                Err(e) => format!("memory was not given back: {e:#}\n"),
+            };
+            client.write_all(answer.as_bytes())?;
+            Ok(())
         }
         Control::Stop { grace_secs } => {
             stopping.store(true, Ordering::SeqCst);

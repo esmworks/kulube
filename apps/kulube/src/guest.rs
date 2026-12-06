@@ -15,6 +15,25 @@ pub struct Guest<'a> {
     machine: &'a Machine,
 }
 
+/// The guest's memory, in bytes, as its kernel counts it.
+#[derive(Debug, Clone, Copy)]
+pub struct Memory {
+    /// Pages nothing uses, not even the page cache. The balloon's pages count as used: the guest may take them back
+    /// when it runs short (the device offers that, and Linux accepts it), so they are not taken from its total.
+    pub free: u64,
+}
+
+impl Memory {
+    fn parse(text: &str) -> Result<Memory> {
+        let field = |name: &str| -> Result<u64> {
+            let line = text.lines().find(|l| l.starts_with(name)).with_context(|| format!("no {name} in meminfo"))?;
+            let kb: u64 = line[name.len()..].trim().trim_end_matches("kB").trim().parse()?;
+            Ok(kb * 1024)
+        };
+        Ok(Memory { free: field("MemFree:")? })
+    }
+}
+
 impl<'a> Guest<'a> {
     /// Waits until the agent answers, which is when the machine has booted.
     pub fn wait(machine: &'a Machine, timeout: Duration) -> Result<Guest<'a>> {
@@ -84,6 +103,23 @@ impl<'a> Guest<'a> {
         Ok(())
     }
 
+    /// The guest's memory, after dropping its clean page cache when `drop_caches` is set.
+    pub fn memory(&self, drop_caches: bool) -> Result<Memory> {
+        let mut stream = self.open(&Request::Memory { drop_caches })?;
+        let mut text = Vec::new();
+        loop {
+            match read_frame(&mut stream)? {
+                Some((frame::STDOUT, bytes)) => text.extend_from_slice(&bytes),
+                Some((frame::EXIT, _)) => break,
+                Some((frame::FAILED, why)) => {
+                    bail!("the guest's memory was not read: {}", String::from_utf8_lossy(&why))
+                }
+                _ => bail!("the agent did not report the memory"),
+            }
+        }
+        Memory::parse(&String::from_utf8_lossy(&text))
+    }
+
     /// Asks the agent to end every process and leave the disks clean, then stops the machine.
     pub fn shut_down(self) -> Result<()> {
         self.shut_down_within(0)
@@ -116,5 +152,17 @@ fn shorten(text: &str) -> String {
         format!("{}…", line.chars().take(80).collect::<String>())
     } else {
         line.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn free_memory_is_read_from_meminfo() {
+        let text = "MemTotal:        2028544 kB\nMemFree:          786432 kB\nMemAvailable:    1140000 kB\n";
+        assert_eq!(Memory::parse(text).unwrap().free, 786432 * 1024);
+        assert!(Memory::parse("MemTotal: 1 kB\n").is_err());
     }
 }

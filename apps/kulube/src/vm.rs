@@ -14,8 +14,9 @@ use objc2_virtualization::{
     VZNATNetworkDeviceAttachment, VZNetworkDeviceConfiguration, VZSerialPortConfiguration, VZSocketDeviceConfiguration,
     VZStorageDeviceConfiguration, VZVirtioBlockDeviceConfiguration, VZVirtioConsoleDeviceSerialPortConfiguration,
     VZVirtioEntropyDeviceConfiguration, VZVirtioNetworkDeviceConfiguration, VZVirtioSocketConnection,
-    VZVirtioSocketDevice, VZVirtioSocketDeviceConfiguration, VZVirtioTraditionalMemoryBalloonDeviceConfiguration,
-    VZVirtualMachine, VZVirtualMachineConfiguration, VZVirtualMachineState,
+    VZVirtioSocketDevice, VZVirtioSocketDeviceConfiguration, VZVirtioTraditionalMemoryBalloonDevice,
+    VZVirtioTraditionalMemoryBalloonDeviceConfiguration, VZVirtualMachine, VZVirtualMachineConfiguration,
+    VZVirtualMachineState,
 };
 use std::os::fd::{FromRawFd, OwnedFd};
 use std::path::Path;
@@ -56,6 +57,7 @@ pub struct Disk<'a> {
 pub struct Machine {
     vm: Mutex<OnQueue<Retained<VZVirtualMachine>>>,
     queue: DispatchRetained<DispatchQueue>,
+    memory_bytes: u64,
 }
 
 impl Machine {
@@ -78,7 +80,7 @@ impl Machine {
             *made.lock().unwrap() = Some(OnQueue(vm));
         });
         let vm = made.into_inner().unwrap().context("the machine was not made")?;
-        Ok(Machine { vm: Mutex::new(vm), queue })
+        Ok(Machine { vm: Mutex::new(vm), queue, memory_bytes: spec.memory_mb * 1024 * 1024 })
     }
 
     pub fn start(&self) -> Result<()> {
@@ -131,6 +133,30 @@ impl Machine {
         rx.recv_timeout(Duration::from_secs(10))
             .context("the machine did not answer the connection")?
             .map_err(|e| anyhow!("{e}"))
+    }
+
+    /// The memory the machine was made with.
+    pub fn memory_bytes(&self) -> u64 {
+        self.memory_bytes
+    }
+
+    /// Asks the guest, through its memory balloon, to keep only `bytes` of its memory; the pages it hands over go back
+    /// to the Mac. Setting it to `memory_bytes` gives them all back to the guest.
+    pub fn set_balloon_target(&self, bytes: u64) -> Result<()> {
+        let set: Mutex<Result<(), String>> = Mutex::new(Ok(()));
+        let vm = &self.vm;
+        self.queue.exec_sync(|| {
+            let devices = unsafe { vm.lock().unwrap().0.memoryBalloonDevices() };
+            let balloon = devices.firstObject().map(|d| d.downcast::<VZVirtioTraditionalMemoryBalloonDevice>());
+            *set.lock().unwrap() = match balloon {
+                Some(Ok(balloon)) => {
+                    unsafe { balloon.setTargetVirtualMachineMemorySize(bytes) };
+                    Ok(())
+                }
+                _ => Err("the machine has no memory balloon".into()),
+            };
+        });
+        set.into_inner().unwrap().map_err(|e| anyhow!("{e}"))
     }
 
     /// Whether the machine is still on: not stopped by itself (its system powered off) or by an error.

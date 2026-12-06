@@ -275,6 +275,24 @@ pub fn stop(args: &[String]) -> Result<()> {
     Ok(())
 }
 
+fn not_running(config: &Config) -> ! {
+    eprintln!("Error response from daemon: container {} is not running", config.id);
+    std::process::exit(1);
+}
+
+pub fn reclaim(args: &[String]) -> Result<()> {
+    let args = Args::parse(args, &[])?;
+    for name in &args.rest {
+        let Some(config) = machines::load(name)? else { no_such_container(name) };
+        let Some(mut stream) = machines::connect(&config) else { not_running(&config) };
+        machines::send(&mut stream, &Control::Reclaim)?;
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer)?;
+        print!("{name}: {answer}");
+    }
+    Ok(())
+}
+
 pub fn rm(args: &[String]) -> Result<()> {
     let args = Args::parse(args, &[])?;
     let force = args.has(&["-f", "--force"]);
@@ -375,10 +393,7 @@ pub fn exec(args: &[String]) -> Result<i32> {
         bail!("exec --user is not supported");
     }
     let Some(config) = machines::load(name)? else { no_such_container(name) };
-    let Some(mut stream) = machines::connect(&config) else {
-        eprintln!("Error response from daemon: container {} is not running", config.id);
-        std::process::exit(1);
-    };
+    let Some(mut stream) = machines::connect(&config) else { not_running(&config) };
     let mut env = config.env.clone();
     for pair in args.all(&["-e", "--env"]) {
         let key = pair.split_once('=').map(|(k, _)| k.to_string()).unwrap_or(pair.clone());

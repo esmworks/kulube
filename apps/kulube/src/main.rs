@@ -19,6 +19,8 @@ mod oci;
 #[cfg(target_os = "macos")]
 mod once;
 mod paths;
+#[cfg(target_os = "macos")]
+mod reclaim;
 mod rootfs;
 #[cfg(target_os = "macos")]
 mod selftest;
@@ -39,6 +41,7 @@ const USAGE: &str = "usage:
   kulube inspect --type container --format '{{.State.Running}} {{.Config.Image}}' NAME
   kulube exec [-i] [-w FOLDER] [-e K=V] NAME COMMAND...
   kulube volume rm [--force] VOLUME
+  kulube reclaim NAME                      give the memory the guest does not use back to the Mac now
   kulube version [--format '{{.Server.Version}}']
   kulube run-once IMAGE [COMMAND...]
                            run one command in a throwaway machine made from IMAGE
@@ -72,6 +75,9 @@ fn main() {
         Some("exec") => docker::exec(rest).map(|code| std::process::exit(code)),
         #[cfg(target_os = "macos")]
         Some("volume") => docker::volume(rest),
+        #[cfg(target_os = "macos")]
+        #[cfg(target_os = "macos")]
+        Some("reclaim") => docker::reclaim(rest),
         #[cfg(target_os = "macos")]
         Some("machine-process") => daemon::run(rest.first().map(String::as_str).unwrap_or("")),
         Some("version") => docker::version(rest),

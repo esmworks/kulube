@@ -34,6 +34,17 @@ pub fn handle(stream: File) -> io::Result<()> {
                 Err(e) => write_frame(&mut *w, frame::FAILED, e.to_string().as_bytes()),
             }
         }
+        Request::Memory { drop_caches } => {
+            let report = crate::memory::report(drop_caches);
+            let mut w = writer.lock().unwrap();
+            match report {
+                Ok(text) => {
+                    write_frame(&mut *w, frame::STDOUT, &text)?;
+                    write_frame(&mut *w, frame::EXIT, &0i32.to_be_bytes())
+                }
+                Err(e) => write_frame(&mut *w, frame::FAILED, e.to_string().as_bytes()),
+            }
+        }
         Request::Shutdown { grace_secs } => {
             let done = crate::lifecycle::shutdown(Duration::from_secs(grace_secs.into()));
             let mut w = writer.lock().unwrap();

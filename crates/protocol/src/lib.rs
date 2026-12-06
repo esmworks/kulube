@@ -27,6 +27,13 @@ pub enum Request {
         #[serde(default)]
         grace_secs: u32,
     },
+    /// Reports the guest's memory as `/proc/meminfo` gives it, in one output frame and an exit frame. With
+    /// `drop_caches` the clean page cache is dropped first: the disks are files the Mac caches already, so a second
+    /// copy in the guest only holds memory the Mac could use.
+    Memory {
+        #[serde(default)]
+        drop_caches: bool,
+    },
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
