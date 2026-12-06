@@ -1,0 +1,7 @@
+# The Rust that builds and lints kulube. The agent runs inside the Linux virtual machine, so its static target is part
+# of the toolchain.
+[toolchain]
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]
+targets = ["aarch64-unknown-linux-musl"]
+profile = "minimal"

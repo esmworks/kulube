@@ -1,0 +1,212 @@
+//! One Linux virtual machine through the macOS Virtualization framework. The framework requires every call on a
+//! machine, and delivers every completion, on the serial queue the machine was made with; this module is the only place
+//! that talks to it, and it does so only from that queue.
+
+use anyhow::{Context, Result, anyhow, bail};
+use block2::RcBlock;
+use dispatch2::{DispatchQueue, DispatchRetained};
+use objc2::AllocAnyThread;
+use objc2::rc::Retained;
+use objc2_foundation::{NSArray, NSError, NSFileHandle, NSString, NSURL};
+use objc2_virtualization::{
+    VZEntropyDeviceConfiguration, VZFileHandleSerialPortAttachment, VZGenericPlatformConfiguration,
+    VZLinuxBootLoader, VZMemoryBalloonDeviceConfiguration, VZSerialPortConfiguration,
+    VZSocketDeviceConfiguration, VZVirtioConsoleDeviceSerialPortConfiguration,
+    VZVirtioEntropyDeviceConfiguration, VZVirtioSocketConnection, VZVirtioSocketDevice,
+    VZVirtioSocketDeviceConfiguration, VZVirtioTraditionalMemoryBalloonDeviceConfiguration,
+    VZVirtualMachine, VZVirtualMachineConfiguration,
+};
+use std::os::fd::{FromRawFd, OwnedFd};
+use std::path::Path;
+use std::sync::Mutex;
+use std::sync::mpsc;
+use std::time::Duration;
+
+/// A value that is only touched on the machine's queue. The framework's objects are not `Send`; the queue is what
+/// makes using them from there safe.
+struct OnQueue<T>(T);
+unsafe impl<T> Send for OnQueue<T> {}
+unsafe impl<T> Sync for OnQueue<T> {}
+
+impl<T> OnQueue<T> {
+    /// The value, borrowed through the wrapper so that a closure takes the wrapper rather than the bare field.
+    fn get(&self) -> &T {
+        &self.0
+    }
+}
+
+pub struct Spec<'a> {
+    pub kernel: &'a Path,
+    pub initrd: &'a Path,
+    pub command_line: &'a str,
+    pub memory_mb: u64,
+    pub cpus: usize,
+}
+
+pub struct Machine {
+    vm: Mutex<OnQueue<Retained<VZVirtualMachine>>>,
+    queue: DispatchRetained<DispatchQueue>,
+}
+
+impl Machine {
+    pub fn supported() -> bool {
+        unsafe { VZVirtualMachine::isSupported() }
+    }
+
+    /// Makes the machine; it is not started.
+    pub fn new(spec: &Spec) -> Result<Machine> {
+        let config = OnQueue(configuration(spec)?);
+        let queue = DispatchQueue::new("kulube.machine", None);
+        let made: Mutex<Option<OnQueue<Retained<VZVirtualMachine>>>> = Mutex::new(None);
+        let on = queue.clone();
+        queue.exec_sync(|| {
+            let vm = unsafe {
+                VZVirtualMachine::initWithConfiguration_queue(
+                    VZVirtualMachine::alloc(),
+                    config.get(),
+                    &on,
+                )
+            };
+            *made.lock().unwrap() = Some(OnQueue(vm));
+        });
+        let vm = made
+            .into_inner()
+            .unwrap()
+            .context("the machine was not made")?;
+        Ok(Machine {
+            vm: Mutex::new(vm),
+            queue,
+        })
+    }
+
+    pub fn start(&self) -> Result<()> {
+        let (tx, rx) = mpsc::channel::<Result<(), String>>();
+        let vm = &self.vm;
+        self.queue.exec_sync(move || {
+            let tx = tx.clone();
+            let done = RcBlock::new(move |error: *mut NSError| {
+                let _ = tx.send(described(error));
+            });
+            unsafe { vm.lock().unwrap().0.startWithCompletionHandler(&done) };
+        });
+        rx.recv_timeout(Duration::from_secs(30))
+            .context("the machine did not answer its start")?
+            .map_err(|e| anyhow!("the machine did not start: {e}"))
+    }
+
+    /// Connects to `port` of the guest; fails at once when nothing listens there yet.
+    pub fn connect(&self, port: u32) -> Result<OwnedFd> {
+        let (tx, rx) = mpsc::channel::<Result<OwnedFd, String>>();
+        let vm = &self.vm;
+        self.queue.exec_sync(move || {
+            let devices = unsafe { vm.lock().unwrap().0.socketDevices() };
+            let Some(device) = devices.firstObject() else {
+                let _ = tx.send(Err("the machine has no socket device".into()));
+                return;
+            };
+            let Ok(device) = device.downcast::<VZVirtioSocketDevice>() else {
+                let _ = tx.send(Err("the socket device is not virtio".into()));
+                return;
+            };
+            let tx = tx.clone();
+            let done = RcBlock::new(
+                move |connection: *mut VZVirtioSocketConnection, error: *mut NSError| {
+                    let sent = match unsafe { connection.as_ref() } {
+                        Some(connection) if error.is_null() => {
+                            // The connection closes its own descriptor when it goes; keep a copy of our own.
+                            let fd = unsafe { libc::dup(connection.fileDescriptor()) };
+                            if fd < 0 {
+                                Err(std::io::Error::last_os_error().to_string())
+                            } else {
+                                Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+                            }
+                        }
+                        _ => Err(described(error)
+                            .err()
+                            .unwrap_or_else(|| "no connection".into())),
+                    };
+                    let _ = tx.send(sent);
+                },
+            );
+            unsafe { device.connectToPort_completionHandler(port, &done) };
+        });
+        rx.recv_timeout(Duration::from_secs(10))
+            .context("the machine did not answer the connection")?
+            .map_err(|e| anyhow!("{e}"))
+    }
+
+    /// Stops the machine at once, as pulling its power would.
+    pub fn stop(&self) -> Result<()> {
+        let (tx, rx) = mpsc::channel::<Result<(), String>>();
+        let vm = &self.vm;
+        self.queue.exec_sync(move || {
+            let tx = tx.clone();
+            let done = RcBlock::new(move |error: *mut NSError| {
+                let _ = tx.send(described(error));
+            });
+            unsafe { vm.lock().unwrap().0.stopWithCompletionHandler(&done) };
+        });
+        rx.recv_timeout(Duration::from_secs(30))
+            .context("the machine did not answer its stop")?
+            .map_err(|e| anyhow!("the machine did not stop: {e}"))
+    }
+}
+
+fn configuration(spec: &Spec) -> Result<Retained<VZVirtualMachineConfiguration>> {
+    let url = |p: &Path| {
+        NSURL::from_file_path(p).with_context(|| format!("{} is not a file path", p.display()))
+    };
+    if !spec.kernel.is_file() {
+        bail!("no kernel at {}", spec.kernel.display());
+    }
+    unsafe {
+        let boot =
+            VZLinuxBootLoader::initWithKernelURL(VZLinuxBootLoader::alloc(), &*url(spec.kernel)?);
+        boot.setInitialRamdiskURL(Some(&*url(spec.initrd)?));
+        boot.setCommandLine(&NSString::from_str(spec.command_line));
+
+        let config = VZVirtualMachineConfiguration::new();
+        config.setBootLoader(Some(&boot));
+        config.setPlatform(&VZGenericPlatformConfiguration::new());
+        config.setCPUCount(spec.cpus);
+        config.setMemorySize(spec.memory_mb * 1024 * 1024);
+
+        let console = VZVirtioConsoleDeviceSerialPortConfiguration::new();
+        let out =
+            VZFileHandleSerialPortAttachment::initWithFileHandleForReading_fileHandleForWriting(
+                VZFileHandleSerialPortAttachment::alloc(),
+                None,
+                Some(&NSFileHandle::fileHandleWithStandardError()),
+            );
+        console.setAttachment(Some(&out));
+        let console: &VZSerialPortConfiguration = &console;
+        config.setSerialPorts(&NSArray::from_slice(&[console]));
+
+        let socket = VZVirtioSocketDeviceConfiguration::new();
+        let socket: &VZSocketDeviceConfiguration = &socket;
+        config.setSocketDevices(&NSArray::from_slice(&[socket]));
+
+        let entropy = VZVirtioEntropyDeviceConfiguration::new();
+        let entropy: &VZEntropyDeviceConfiguration = &entropy;
+        config.setEntropyDevices(&NSArray::from_slice(&[entropy]));
+
+        let balloon = VZVirtioTraditionalMemoryBalloonDeviceConfiguration::new();
+        let balloon: &VZMemoryBalloonDeviceConfiguration = &balloon;
+        config.setMemoryBalloonDevices(&NSArray::from_slice(&[balloon]));
+
+        config.validateWithError().map_err(|e| {
+            anyhow!(
+                "the machine's settings are refused: {}",
+                e.localizedDescription()
+            )
+        })?;
+        Ok(config)
+    }
+}
+
+fn described(error: *mut NSError) -> Result<(), String> {
+    match unsafe { error.as_ref() } {
+        None => Ok(()),
+        Some(e) => Err(e.localizedDescription().to_string()),
+    }
+}

@@ -1,0 +1,16 @@
+//! The first process of a kulube virtual machine. The kernel starts it as PID 1: it mounts what Linux programs expect,
+//! then answers the host over vsock, which needs no network inside the machine.
+
+#[cfg(target_os = "linux")]
+mod linux;
+
+#[cfg(target_os = "linux")]
+fn main() {
+    linux::run()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn main() {
+    eprintln!("kulube-agent runs inside a kulube virtual machine, which is Linux.");
+    std::process::exit(2);
+}

@@ -1,0 +1,9 @@
+# Local working notes (PRD, task list, everything under docs/); they stay out of the repository.
+/PRD.md
+/TASKS.md
+/docs/
+
+/target/
+.DS_Store
+.env
+/dist/
