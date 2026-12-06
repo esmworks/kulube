@@ -28,7 +28,7 @@ impl<'a> Guest<'a> {
         }
     }
 
-    fn open(&self, request: &Request) -> Result<File> {
+    pub fn open(&self, request: &Request) -> Result<File> {
         let mut stream = File::from(self.machine.connect(PORT)?);
         write_request(&mut stream, request)?;
         Ok(stream)

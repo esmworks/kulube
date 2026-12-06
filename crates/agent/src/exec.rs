@@ -4,7 +4,9 @@ use crate::reaper;
 use kulube_protocol::{Exec, Request, frame, read_frame, read_request, write_frame};
 use std::fs::File;
 use std::io::{self, Read, Write};
+use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -47,6 +49,7 @@ fn run(exec: Exec, mut reader: File, writer: Arc<Mutex<File>>) -> io::Result<()>
         }
     }
     command
+        .process_group(0)
         .stdin(if exec.stdin { Stdio::piped() } else { Stdio::null() })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -58,21 +61,32 @@ fn run(exec: Exec, mut reader: File, writer: Arc<Mutex<File>>) -> io::Result<()>
         }
     };
 
-    if let Some(mut input) = child.stdin.take() {
-        std::thread::spawn(move || {
-            while let Ok(Some((kind, payload))) = read_frame(&mut reader) {
-                match kind {
-                    frame::STDIN => {
-                        if input.write_all(&payload).is_err() {
-                            break;
-                        }
+    // The host's input, and its going away: when the connection closes before the process has ended, nobody can see
+    // the process any more, so it is ended with everything it started.
+    let group = child.id() as i32;
+    let ended = Arc::new(AtomicBool::new(false));
+    let mut input = child.stdin.take();
+    let ended_seen = ended.clone();
+    std::thread::spawn(move || {
+        loop {
+            match read_frame(&mut reader) {
+                Ok(Some((frame::STDIN, payload))) => {
+                    if input.as_mut().is_some_and(|i| i.write_all(&payload).is_err()) {
+                        input = None;
                     }
-                    frame::STDIN_END => break,
-                    _ => {}
+                }
+                Ok(Some((frame::STDIN_END, _))) => input = None,
+                Ok(Some(_)) => {}
+                Ok(None) | Err(_) => {
+                    // Once the process has ended its pid may belong to another process: kill only while it runs.
+                    if !ended_seen.load(Ordering::SeqCst) {
+                        unsafe { libc::kill(-group, libc::SIGKILL) };
+                    }
+                    return;
                 }
             }
-        });
-    }
+        }
+    });
 
     let (drained_tx, drained) = channel::<()>();
     let mut pumps = 0;
@@ -96,6 +110,7 @@ fn run(exec: Exec, mut reader: File, writer: Arc<Mutex<File>>) -> io::Result<()>
     }
 
     let status = exited.recv().map_err(|_| io::Error::other("the process's exit was lost"))?;
+    ended.store(true, Ordering::SeqCst);
     let deadline = std::time::Instant::now() + DRAIN;
     for _ in 0..pumps {
         let left = deadline.saturating_duration_since(std::time::Instant::now());

@@ -15,6 +15,8 @@ mod once;
 mod paths;
 mod rootfs;
 #[cfg(target_os = "macos")]
+mod selftest;
+#[cfg(target_os = "macos")]
 mod vm;
 
 const USAGE: &str = "usage:
@@ -26,6 +28,7 @@ const USAGE: &str = "usage:
                            {{.Id}} or {{index .Config.Labels \"KEY\"}}
   kulube run IMAGE [COMMAND...]
                            run one command in a throwaway machine made from IMAGE
+  kulube selftest IMAGE    check the agent on one machine that stays up
 
 KULUBE_KERNEL, KULUBE_AGENT and KULUBE_HOME name the kernel, the agent and the data folder.";
 
@@ -37,6 +40,8 @@ fn main() {
         Some("base") => make_base(rest),
         #[cfg(target_os = "macos")]
         Some("build") => build(rest),
+        #[cfg(target_os = "macos")]
+        Some("selftest") => selftest::run(rest),
         #[cfg(target_os = "macos")]
         Some("run") => once::run(rest).map(|code| std::process::exit(code)),
         Some("image") if rest.first().map(String::as_str) == Some("inspect") => inspect(&rest[1..]),
