@@ -1,2 +1,10 @@
 kulube
 Copyright 2026 Esmworks
+
+kernel/config began as the configuration of the Linux kernel that Apple's
+containerization project builds for its virtual machines (Apache License 2.0),
+read from that kernel's /proc/config.gz, with debugging information turned off.
+
+The Linux kernel that kernel/make.sh builds is licensed under the GNU General
+Public License version 2. Its source is the kernel.org release named in
+kernel/build.sh, built with kernel/config and no changes.

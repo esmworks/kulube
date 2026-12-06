@@ -21,6 +21,8 @@ pub struct Memory {
     /// Pages nothing uses, not even the page cache. The balloon's pages count as used: the guest may take them back
     /// when it runs short (the device offers that, and Linux accepts it), so they are not taken from its total.
     pub free: u64,
+    /// The one-minute load average: about how many processes wanted a CPU.
+    pub load: f64,
 }
 
 impl Memory {
@@ -30,7 +32,9 @@ impl Memory {
             let kb: u64 = line[name.len()..].trim().trim_end_matches("kB").trim().parse()?;
             Ok(kb * 1024)
         };
-        Ok(Memory { free: field("MemFree:")? })
+        let load =
+            text.lines().find_map(|l| l.strip_prefix("Load1:")).and_then(|v| v.trim().parse().ok()).unwrap_or(0.0);
+        Ok(Memory { free: field("MemFree:")?, load })
     }
 }
 
@@ -161,8 +165,10 @@ mod tests {
 
     #[test]
     fn free_memory_is_read_from_meminfo() {
-        let text = "MemTotal:        2028544 kB\nMemFree:          786432 kB\nMemAvailable:    1140000 kB\n";
-        assert_eq!(Memory::parse(text).unwrap().free, 786432 * 1024);
+        let text =
+            "MemTotal:        2028544 kB\nMemFree:          786432 kB\nMemAvailable:    1140000 kB\nLoad1: 2.50\n";
+        let memory = Memory::parse(text).unwrap();
+        assert_eq!((memory.free, memory.load), (786432 * 1024, 2.5));
         assert!(Memory::parse("MemTotal: 1 kB\n").is_err());
     }
 }

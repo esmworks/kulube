@@ -18,6 +18,8 @@ use std::time::Duration;
 
 /// How long a machine has to boot until its agent answers.
 const BOOT: Duration = Duration::from_secs(60);
+/// How long past its grace a stop waits for the guest before cutting the power.
+const CUT_AFTER: Duration = Duration::from_secs(15);
 
 pub fn run(name: &str) -> Result<()> {
     let config = machines::load(name)?.ok_or_else(|| anyhow!("no machine {name}"))?;
@@ -111,7 +113,7 @@ pub fn run(name: &str) -> Result<()> {
 
 fn serve(
     mut client: UnixStream,
-    machine: &vm::Machine,
+    machine: &Arc<vm::Machine>,
     config: &Config,
     socket: &std::path::Path,
     stopping: &AtomicBool,
@@ -140,14 +142,33 @@ fn serve(
         }
         Control::Stop { grace_secs } => {
             stopping.store(true, Ordering::SeqCst);
-            let guest = Guest::wait(machine, Duration::from_secs(5))?;
-            let clean = guest.shut_down_within(grace_secs);
+            let clean = shut_down_or_cut(machine, grace_secs);
             let _ = std::fs::remove_file(socket);
             if let Err(e) = &clean {
                 eprintln!("kulube: {} stopped without a clean disk: {e:#}", config.name);
             }
             drop(client);
             std::process::exit(0);
+        }
+    }
+}
+
+/// Shuts the machine down cleanly, or cuts its power when the guest has not done it `CUT_AFTER` past the grace, as
+/// docker kills a container that outlives its stop: a guest whose kernel has failed may never answer.
+fn shut_down_or_cut(machine: &Arc<vm::Machine>, grace_secs: u32) -> Result<()> {
+    let limit = Duration::from_secs(u64::from(grace_secs)) + CUT_AFTER;
+    let (tx, rx) = std::sync::mpsc::channel();
+    let guest_side = machine.clone();
+    std::thread::spawn(move || {
+        let done =
+            Guest::wait(&guest_side, Duration::from_secs(5)).and_then(|guest| guest.shut_down_within(grace_secs));
+        let _ = tx.send(done);
+    });
+    match rx.recv_timeout(limit) {
+        Ok(done) => done,
+        Err(_) => {
+            let _ = machine.stop();
+            Err(anyhow!("the guest did not shut down in {} s; its power was cut", limit.as_secs()))
         }
     }
 }
