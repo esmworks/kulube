@@ -194,7 +194,7 @@ fn networks_json(config: &Config) -> Value {
 }
 
 fn summary(config: &Config) -> Value {
-    let running = machines::running(config);
+    let running = engine::up(config);
     let state = output::state(&config.name);
     let (status_name, status) = status_of(config, running, &state);
     let ports: Vec<Value> = if running { &state.ports } else { &config.ports }
@@ -259,7 +259,7 @@ pub fn list(c: &mut Connection, r: &Request) -> Result<After> {
     let filters = filters(r)?;
     let mut out = Vec::new();
     for config in engine::list()? {
-        let running = machines::running(&config);
+        let running = engine::up(&config);
         let state = output::state(&config.name);
         let (status_name, _) = status_of(&config, running, &state);
         let any = |key: &str, test: &dyn Fn(&str) -> bool| {
@@ -282,7 +282,7 @@ pub fn list(c: &mut Connection, r: &Request) -> Result<After> {
 
 pub fn inspect(c: &mut Connection, id: &str) -> Result<After> {
     let config = engine::find(id)?;
-    let running = machines::running(&config);
+    let running = engine::up(&config);
     let state = output::state(&config.name);
     let (status_name, _) = status_of(&config, running, &state);
     let ports = if running { &state.ports } else { &config.ports };
@@ -374,7 +374,7 @@ pub fn inspect(c: &mut Connection, id: &str) -> Result<After> {
 pub fn start(c: &mut Connection, r: &Request, id: &str) -> Result<After> {
     let _ = c.body(r)?;
     let config = engine::find(id)?;
-    if machines::running(&config) {
+    if engine::up(&config) {
         c.empty(304)?;
     } else {
         engine::start(&config)?;
@@ -389,7 +389,7 @@ fn grace(r: &Request) -> u32 {
 
 pub fn stop(c: &mut Connection, r: &Request, id: &str) -> Result<After> {
     let config = engine::find(id)?;
-    if !machines::running(&config) {
+    if !engine::up(&config) {
         c.empty(304)?;
     } else {
         engine::stop(&config, grace(r))?;
@@ -409,7 +409,7 @@ pub fn restart(c: &mut Connection, r: &Request, id: &str) -> Result<After> {
 /// A kill ends the machine at once; the signal is not passed on, since the machine ends with its process anyway.
 pub fn kill(c: &mut Connection, _r: &Request, id: &str) -> Result<After> {
     let config = engine::find(id)?;
-    if !machines::running(&config) {
+    if !engine::up(&config) {
         return Err(Refusal::NotRunning(config.id).into());
     }
     engine::stop(&config, 0)?;
@@ -435,7 +435,7 @@ pub fn wait(c: &mut Connection, r: &Request, id: &str) -> Result<After> {
     let mut last = output::state(&config.name);
     loop {
         let here = machines::load(&config.name)?.is_some();
-        let running = here && machines::running(&config);
+        let running = here && engine::up(&config);
         if here {
             last = output::state(&config.name);
         }
@@ -550,7 +550,7 @@ pub fn attach(c: &mut Connection, r: &Request, id: &str) -> Result<After> {
         return Ok(After::Close);
     }
     let began = std::time::Instant::now();
-    while !machines::running(&config) {
+    while !engine::up(&config) {
         if began.elapsed() > ATTACH_WAIT || machines::load(&config.name)?.is_none() {
             let _ = c.writer.shutdown(std::net::Shutdown::Both);
             return Ok(After::Close);
@@ -605,7 +605,7 @@ pub fn logs(c: &mut Connection, r: &Request, id: &str) -> Result<After> {
     send(c, crate::attach::lines(records, tail))?;
     if follow {
         loop {
-            let running = machines::running(&config);
+            let running = engine::up(&config);
             let (records, next) = output::read_from(&config.name, offset)?;
             offset = next;
             send(c, records)?;

@@ -2,7 +2,7 @@
 
 use super::http::{Connection, Request};
 use super::{API_VERSION, After, MIN_API_VERSION};
-use crate::{engine, images, machines};
+use crate::{engine, images};
 use anyhow::Result;
 use serde_json::json;
 use std::io::Write;
@@ -50,7 +50,7 @@ pub fn version(c: &mut Connection) -> Result<After> {
 
 pub fn info(c: &mut Connection) -> Result<After> {
     let all = engine::list()?;
-    let running = all.iter().filter(|config| machines::running(config)).count();
+    let running = all.iter().filter(|config| engine::up(config)).count();
     let cpus = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
     c.json_answer(
         200,
@@ -89,6 +89,7 @@ pub fn info(c: &mut Connection) -> Result<After> {
             "Isolation": "",
             "SecurityOptions": [],
             "Warnings": [],
+            "SystemTime": crate::times::rfc3339_nanos(crate::output::now_ns()),
         }),
     )?;
     Ok(After::KeepOpen)

@@ -116,7 +116,7 @@ pub fn wait(args: &[String]) -> Result<()> {
     let args = Args::parse(args, &[])?;
     for name in &args.rest {
         let config = engine::find(name)?;
-        while machines::running(&config) {
+        while engine::up(&config) {
             std::thread::sleep(Duration::from_millis(200));
         }
         println!("{}", output::state(&config.name).exit_code.unwrap_or(0));
@@ -145,7 +145,7 @@ pub fn logs(args: &[String]) -> Result<()> {
         return Ok(());
     }
     loop {
-        let running = machines::running(&config);
+        let running = engine::up(&config);
         let (records, next) = output::read_from(&config.name, offset)?;
         offset = next;
         print_records(&records, stamps)?;

@@ -71,7 +71,7 @@ fn find(reference: &str) -> Result<Network> {
 fn describe(network: &Network) -> Result<Value> {
     let mut containers = Map::new();
     for config in engine::list()? {
-        if config.networks.contains_key(&network.name) && machines::running(&config) {
+        if config.networks.contains_key(&network.name) && engine::up(&config) {
             containers.insert(
                 config.id.clone(),
                 json!({ "Name": config.name, "EndpointID": "", "MacAddress": machines::mac(&config), "IPv4Address": "", "IPv6Address": "" }),

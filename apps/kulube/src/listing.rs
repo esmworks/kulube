@@ -2,7 +2,7 @@
 //! templates name, so that scripts written for docker read them.
 
 use crate::args::Args;
-use crate::machines::{self, Config};
+use crate::machines::Config;
 use crate::{engine, images, output, ports, times};
 use anyhow::{Result, anyhow, bail};
 use serde_json::{Map, Value, json};
@@ -167,7 +167,7 @@ pub fn ps(args: &[String]) -> Result<()> {
     let now_ns = output::now_ns();
     let mut rows = Vec::new();
     for config in engine::list()? {
-        let running = machines::running(&config);
+        let running = engine::up(&config);
         let state = output::state(&config.name);
         let (status, state_name) = status(&config, running, &state, now_ns);
         if (!all && !running) || !passes(&config, state_name, &filters)? {

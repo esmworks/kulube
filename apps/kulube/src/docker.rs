@@ -254,7 +254,7 @@ pub fn inspect(args: &[String]) -> Result<()> {
     let format = args.one(&["--format", "-f"]).context("inspect needs --format")?;
     for_each(&args.rest, |name| {
         let config = engine::find(name)?;
-        let running = machines::running(&config);
+        let running = engine::up(&config);
         let text = format
             .replace("{{.State.Running}}", if running { "true" } else { "false" })
             .replace("{{.State.Status}}", if running { "running" } else { "exited" })

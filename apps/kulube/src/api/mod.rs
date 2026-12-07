@@ -4,6 +4,7 @@
 //! its error output, so that what clients need shows itself.
 
 mod containers;
+mod events;
 mod exec;
 mod http;
 mod images;
@@ -108,6 +109,7 @@ fn route(c: &mut Connection, r: &Request) -> Result<After> {
         ("GET" | "HEAD", ["_ping"]) => system::ping(c, r),
         ("GET", ["version"]) => system::version(c),
         ("GET", ["info"]) => system::info(c),
+        ("GET", ["events"]) => events::stream(c, r),
 
         ("GET", ["containers", "json"]) => containers::list(c, r),
         ("POST", ["containers", "create"]) => containers::create(c, r),

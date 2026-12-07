@@ -49,7 +49,7 @@ fn size(value: Option<&Value>) -> Option<(u16, u16)> {
 pub fn create(c: &mut Connection, r: &Request, id: &str) -> Result<After> {
     let body = c.json(r)?;
     let config = engine::find(id)?;
-    if !machines::running(&config) {
+    if !engine::up(&config) {
         return Err(Refusal::NotRunning(config.id).into());
     }
     let user = body.get("User").and_then(Value::as_str).unwrap_or("");

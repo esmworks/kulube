@@ -174,11 +174,23 @@ pub fn import(name: &str) -> Result<images::Image> {
     Ok(image)
 }
 
+/// Whether the container's process runs. Its machine keeps answering for a few seconds after the process ends, so that
+/// attached clients hear the exit; in that time the container is reported as stopped.
+pub fn up(config: &Config) -> bool {
+    machines::running(config) && {
+        let state = crate::output::state(&config.name);
+        state.finished_ns == 0 || state.finished_ns < state.started_ns
+    }
+}
+
 /// Starts the machine's background process and waits until it answers, or reports why it did not. A machine that runs
 /// already is left as it is.
 pub fn start(config: &Config) -> Result<()> {
-    if machines::running(config) {
+    if up(config) {
         return Ok(());
+    }
+    if machines::running(config) {
+        machines::stop(config, 0)?;
     }
     let log = std::fs::File::create(machines::log(&config.name))?;
     let mut child = crate::apart::spawn(&std::env::current_exe()?, &["machine-process", &config.name], &log)?;
@@ -207,10 +219,10 @@ pub fn stop(config: &Config, grace_secs: u32) -> Result<()> {
 /// Removes a container: its folder and disk, and its image's disk when that was kept only for it. A running one is
 /// refused unless `force`, which stops it first.
 pub fn remove(config: &Config, force: bool) -> Result<()> {
+    if up(config) && !force {
+        return Err(Refusal::StillRunning(config.name.clone()).into());
+    }
     if machines::running(config) {
-        if !force {
-            return Err(Refusal::StillRunning(config.name.clone()).into());
-        }
         machines::stop(config, 0)?;
     }
     std::fs::remove_dir_all(machines::dir(&config.name))?;
