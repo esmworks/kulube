@@ -1,6 +1,7 @@
 //! kulube: bot computers as small Linux virtual machines.
 
 mod apart;
+mod attach;
 mod args;
 mod arch;
 mod base;
@@ -13,15 +14,20 @@ mod dockerfile;
 mod guest;
 mod images;
 mod initramfs;
+mod listing;
 mod local;
 mod machines;
 mod oci;
 mod once;
+mod output;
 mod paths;
+mod ports;
 mod reclaim;
 mod refusal;
 mod rootfs;
 mod selftest;
+mod terminal;
+mod times;
 mod vm;
 
 const USAGE: &str = "usage:
@@ -55,8 +61,18 @@ fn main() {
         Some("build") => build(rest),
         Some("selftest") => selftest::run(rest),
         Some("run-once") => once::run(rest).map(|code| std::process::exit(code)),
-        Some("run") => docker::run(rest),
-        Some("start") => docker::start(rest),
+        Some("run") => docker::run(rest).map(|code| std::process::exit(code)),
+        Some("create") => docker::create(rest),
+        Some("start") => docker::start(rest).map(|code| std::process::exit(code)),
+        Some("ps") => listing::ps(rest),
+        Some("container") if rest.first().is_some_and(|w| w == "ls" || w == "list" || w == "ps") => listing::ps(&rest[1..]),
+        Some("images") => listing::images(rest),
+        Some("image") if rest.first().is_some_and(|w| w == "ls" || w == "list") => listing::images(&rest[1..]),
+        Some("tag") => listing::tag(rest),
+        Some("image") if rest.first().map(String::as_str) == Some("tag") => listing::tag(&rest[1..]),
+        Some("logs") => attach::logs(rest),
+        Some("wait") => attach::wait(rest),
+        Some("attach") => attach::attach(rest).map(|code| std::process::exit(code)),
         Some("stop") => docker::stop(rest),
         Some("rm") => docker::rm(rest),
         Some("inspect") => docker::inspect(rest),

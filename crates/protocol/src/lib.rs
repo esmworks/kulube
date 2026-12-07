@@ -17,10 +17,14 @@ const LIMIT: u32 = 64 << 20;
 pub enum Request {
     /// Starts a process; frames follow until its exit.
     Exec(Exec),
-    /// Starts the machine's own process, the image's command. Its output goes to the console, and when it ends the
-    /// machine shuts down and powers off, as a container stops with its process. Answered at once with an exit frame
-    /// (0 once it is started) or a failure.
+    /// Starts the machine's own process, the image's command. Answered with a started frame, or a failure; then the
+    /// connection carries the process's outputs and its exit, and takes its input and terminal size, as an exec's
+    /// does. When it ends the machine shuts down and powers off, as a container stops with its process. The process
+    /// does not depend on the connection: it keeps running when the host goes away.
     Start(Exec),
+    /// Connects to a TCP port of the guest's own loopback, where a container's published port is served. Answered with
+    /// a started frame, after which the connection carries the TCP stream's bytes both ways as they are, or a failure.
+    Connect { port: u16 },
     /// Asks every process to end, kills what is left after `grace_secs`, writes the disks out and leaves them
     /// consistent; the host may then cut the power.
     Shutdown {
@@ -45,6 +49,13 @@ pub struct Exec {
     pub cwd: String,
     /// Whether the host sends input; without it the process reads an empty input.
     pub stdin: bool,
+    /// Whether the process gets a terminal: its input and outputs are then one pseudo-terminal, its output comes as
+    /// standard output only, and the host may send its size.
+    #[serde(default)]
+    pub tty: bool,
+    /// The terminal's rows and columns at the start.
+    #[serde(default)]
+    pub size: Option<(u16, u16)>,
 }
 
 /// Frame kinds.
@@ -61,6 +72,10 @@ pub mod frame {
     pub const EXIT: u8 = 3;
     /// Agent to host: the process could not be started, or the request failed; the payload says why. The last frame.
     pub const FAILED: u8 = 4;
+    /// Host to agent: the terminal's new size, rows and columns as big-endian `u16`s.
+    pub const RESIZE: u8 = 6;
+    /// Agent to host: the machine's process has started, or the connection to a port is made.
+    pub const STARTED: u8 = 7;
 }
 
 pub fn write_request(w: &mut impl Write, request: &Request) -> io::Result<()> {

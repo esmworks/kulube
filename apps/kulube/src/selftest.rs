@@ -89,7 +89,7 @@ fn checks(guest: &Guest) -> Result<()> {
 
 fn exec(argv: &[&str]) -> Exec {
     let env = vec!["PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin".to_string()];
-    Exec { argv: argv.iter().map(|s| s.to_string()).collect(), env, cwd: "/".into(), stdin: false }
+    Exec { argv: argv.iter().map(|s| s.to_string()).collect(), env, cwd: "/".into(), ..Exec::default() }
 }
 
 fn report(what: &str, passed: bool, detail: &str) -> Result<()> {

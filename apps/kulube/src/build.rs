@@ -164,7 +164,7 @@ fn exec(argv: Vec<String>, config: &Config, args: &BTreeMap<String, String>, cwd
     if !has(&env, "HOME") {
         env.push("HOME=/root".into());
     }
-    Exec { argv, env, cwd: cwd.into(), stdin: false }
+    Exec { argv, env, cwd: cwd.into(), ..Exec::default() }
 }
 
 fn variables(config: &Config, args: &BTreeMap<String, String>) -> BTreeMap<String, String> {

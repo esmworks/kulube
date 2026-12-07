@@ -28,4 +28,4 @@ dispatch2 = "0.3"
 
 [target."cfg(windows)".dependencies]
 uds_windows = "1"
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_HostComputeSystem", "Win32_System_HostComputeNetwork", "Win32_Networking_WinSock", "Win32_Storage_Vhd", "Win32_Security", "Win32_System_IO", "Win32_System_Threading"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Console", "Win32_System_HostComputeSystem", "Win32_System_HostComputeNetwork", "Win32_Networking_WinSock", "Win32_Storage_Vhd", "Win32_Security", "Win32_System_IO", "Win32_System_Threading"] }

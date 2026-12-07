@@ -31,6 +31,9 @@ impl Args {
                     None => words.next().cloned().with_context(|| format!("{flag} needs a value"))?,
                 };
                 parsed.values.entry(flag).or_default().push(value);
+            } else if !flag.starts_with("--") && flag.len() > 2 && flag[1..].chars().all(|c| c.is_ascii_alphabetic()) {
+                // Short switches given together, as `-dit`.
+                parsed.switches.extend(flag[1..].chars().map(|c| format!("-{c}")));
             } else {
                 parsed.switches.push(flag);
             }

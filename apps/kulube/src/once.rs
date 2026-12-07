@@ -46,7 +46,7 @@ pub fn run(args: &[String]) -> Result<i32> {
             env.push("PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin".into());
         }
         let cwd = image.config.working_dir.clone().filter(|w| !w.is_empty()).unwrap_or_else(|| "/".into());
-        let code = guest.exec(Exec { argv, env, cwd, stdin: false }, None, &mut print);
+        let code = guest.exec(Exec { argv, env, cwd, ..Exec::default() }, None, &mut print);
         guest.shut_down()?;
         code
     })();

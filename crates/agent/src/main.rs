@@ -7,11 +7,15 @@ mod dhcp;
 #[cfg(target_os = "linux")]
 mod exec;
 #[cfg(target_os = "linux")]
+mod forward;
+#[cfg(target_os = "linux")]
 mod lifecycle;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]
 mod memory;
+#[cfg(target_os = "linux")]
+mod pty;
 #[cfg(target_os = "linux")]
 mod reaper;
 #[cfg(target_os = "linux")]

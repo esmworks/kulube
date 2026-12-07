@@ -32,6 +32,26 @@ pub struct Config {
     /// Named volumes and the folders they are mounted on.
     pub volumes: Vec<(String, String)>,
     pub created: u64,
+    /// Whether the machine's process gets a terminal.
+    #[serde(default)]
+    pub tty: bool,
+    /// Whether the machine's process keeps an input that attached clients write to.
+    #[serde(default)]
+    pub stdin: bool,
+    /// The container's ports published on the host's.
+    #[serde(default)]
+    pub ports: Vec<Port>,
+    /// Whether the container is removed once its process has ended.
+    #[serde(default)]
+    pub auto_remove: bool,
+}
+
+/// A container's TCP port published on one of the host's. A host port of 0 takes any free one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Port {
+    pub host_ip: String,
+    pub host_port: u16,
+    pub port: u16,
 }
 
 /// What a client asks of a machine's background process.
@@ -44,6 +64,11 @@ pub enum Control {
     Stop { grace_secs: u32 },
     /// Gives the memory the guest does not use back to the host; answered with a line saying how much.
     Reclaim,
+    /// Joins the machine's own process: from then on the connection carries its outputs and finally its exit, as
+    /// frames, and with `stdin` takes its input and terminal size. With `logs` what it said before comes first.
+    Attach { stdin: bool, logs: bool },
+    /// Gives the machine's process's terminal a new size.
+    Resize { rows: u16, cols: u16 },
 }
 
 pub fn dir(name: &str) -> PathBuf {
@@ -200,6 +225,10 @@ mod tests {
             workdir: String::new(),
             volumes: vec![],
             created: 0,
+            tty: false,
+            stdin: false,
+            ports: vec![],
+            auto_remove: false,
         };
         assert_eq!(mac(&config), "fe:ee:dd:cc:bb:aa");
     }

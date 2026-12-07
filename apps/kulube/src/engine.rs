@@ -65,6 +65,10 @@ pub struct Create {
     pub workdir: Option<String>,
     /// Named volumes and the folders they are mounted on.
     pub volumes: Vec<(String, String)>,
+    pub tty: bool,
+    pub stdin: bool,
+    pub ports: Vec<machines::Port>,
+    pub auto_remove: bool,
 }
 
 /// Makes a container from its image (pulling the image when it is not here), without starting it.
@@ -140,6 +144,10 @@ fn make(spec: &Create, id: String, name: &str) -> Result<Config> {
             .unwrap_or_else(|| "/".into()),
         volumes: spec.volumes.clone(),
         created: now(),
+        tty: spec.tty,
+        stdin: spec.stdin,
+        ports: spec.ports.clone(),
+        auto_remove: spec.auto_remove,
     };
     disk::clone(&images::disk_path(&image.id), &machines::root_disk(name))?;
     machines::save(&config)?;

@@ -1,10 +1,11 @@
 //! The machine's own process and the machine's end: the image's command runs as the main process, and the machine
 //! shuts down when it ends or when the host asks.
 
+use crate::exec::{Started, Writer};
 use crate::reaper;
-use kulube_protocol::Exec;
+use kulube_protocol::{Exec, frame, write_frame};
+use std::fs::File;
 use std::io;
-use std::process::Stdio;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -15,26 +16,35 @@ static STARTED: Mutex<bool> = Mutex::new(false);
 /// once; the second waits for the first and then finds the work done.
 static SHUT_DOWN: Mutex<bool> = Mutex::new(false);
 
-/// Starts the image's command with the console as its output. When it ends, the machine shuts down and powers off.
-pub fn start_main(exec: &Exec) -> io::Result<()> {
-    let mut started = STARTED.lock().unwrap_or_else(|p| p.into_inner());
-    if *started {
-        return Err(io::Error::other("the machine's process is started already"));
-    }
-    let mut command = crate::exec::command(exec)?;
-    command.stdin(Stdio::null()).stdout(Stdio::inherit()).stderr(Stdio::inherit());
-    let program = exec.argv.join(" ");
-    let (_child, exited) =
-        reaper::spawn(&mut command).map_err(|e| io::Error::new(e.kind(), format!("{program}: {e}")))?;
-    *started = true;
-    std::thread::spawn(move || {
-        let status = exited.recv().unwrap_or(0);
-        println!("kulube-agent: {program} ended with {}; the machine stops", reaper::exit_code(status));
-        if let Err(e) = shutdown(Duration::from_secs(10)) {
-            eprintln!("kulube-agent: the disk was not left clean: {e}");
+/// Runs the image's command for the connection that asked for it: says it started, sends its outputs and its exit, and
+/// takes its input. When it ends, the machine shuts down and powers off. A host that goes away leaves it running.
+pub fn run_main(exec: Exec, reader: File, writer: Writer) -> io::Result<()> {
+    let started = {
+        let mut started = STARTED.lock().unwrap_or_else(|p| p.into_inner());
+        if *started {
+            Err(io::Error::other("the machine's process is started already"))
+        } else {
+            let spawned = crate::exec::spawn(&exec);
+            *started = spawned.is_ok();
+            spawned
         }
-        unsafe { libc::reboot(libc::RB_POWER_OFF) };
-    });
+    };
+    let Started { child: _child, exited, input, outputs, terminal } = match started {
+        Ok(started) => started,
+        Err(e) => return write_frame(&mut *writer.lock().unwrap(), frame::FAILED, e.to_string().as_bytes()),
+    };
+    let _ = write_frame(&mut *writer.lock().unwrap(), frame::STARTED, &[]);
+    crate::exec::feed(reader, input, terminal, || {});
+    let (drained, count) = crate::exec::pump(outputs, &writer);
+    let status = exited.recv().unwrap_or(0);
+    crate::exec::drain(&drained, count);
+    let code = reaper::exit_code(status);
+    let _ = write_frame(&mut *writer.lock().unwrap(), frame::EXIT, &code.to_be_bytes());
+    println!("kulube-agent: {} ended with {code}; the machine stops", exec.argv.join(" "));
+    if let Err(e) = shutdown(Duration::from_secs(10)) {
+        eprintln!("kulube-agent: the disk was not left clean: {e}");
+    }
+    unsafe { libc::reboot(libc::RB_POWER_OFF) };
     Ok(())
 }
 

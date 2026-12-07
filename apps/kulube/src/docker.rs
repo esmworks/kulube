@@ -7,9 +7,9 @@ use crate::engine::{self, Create};
 use crate::machines::{self, Control};
 use crate::paths;
 use crate::refusal::{self, Refusal};
-use anyhow::{Context, Result, anyhow, bail};
-use kulube_protocol::{Exec, frame, read_frame, write_frame};
-use std::io::{Read, Write};
+use anyhow::{Context, Result, bail};
+use kulube_protocol::Exec;
+use std::io::Read;
 
 /// The version, once kulube can make machines: the question a caller asks to learn whether the engine is there, as
 /// `docker version` fails while docker's daemon is down.
@@ -47,6 +47,8 @@ pub const RUN_VALUES: &[&str] = &[
     "-w",
     "--workdir",
     "--entrypoint",
+    "-p",
+    "--publish",
 ];
 
 /// What `run` and `create` were asked to make, from their flags.
@@ -84,24 +86,55 @@ pub fn create_spec(args: &Args) -> Result<Create> {
         network: !matches!(args.one(&["--network", "--net"]).as_deref(), Some("none")),
         workdir: args.one(&["-w", "--workdir"]),
         volumes,
+        tty: args.has(&["-t", "--tty"]),
+        stdin: args.has(&["-i", "--interactive"]),
+        ports: args.all(&["-p", "--publish"]).iter().map(|p| crate::ports::parse(p)).collect::<Result<_>>()?,
+        auto_remove: args.has(&["--rm"]),
     })
 }
 
-pub fn run(args: &[String]) -> Result<()> {
+/// The switches `run` and `create` take.
+const RUN_SWITCHES: &[&str] =
+    &["-d", "--detach", "--init", "--rm", "-i", "--interactive", "-t", "--tty", "--privileged"];
+
+fn parse_run(args: &[String]) -> Result<Args> {
     let args = Args::parse(args, RUN_VALUES)?;
-    let unsupported: Vec<&String> = args
-        .switches
-        .iter()
-        .filter(|s| !["-d", "--detach", "--init", "--rm", "-i", "-t", "-it"].contains(&s.as_str()))
-        .collect();
-    if let Some(flag) = unsupported.first() {
+    if let Some(flag) = args.switches.iter().find(|s| !RUN_SWITCHES.contains(&s.as_str())) {
         bail!("{flag} is not supported");
     }
+    Ok(args)
+}
+
+/// `run`: makes and starts a container; without `-d` stays joined to its process and exits with its exit code.
+pub fn run(args: &[String]) -> Result<i32> {
+    let args = parse_run(args)?;
     let config = engine::create(create_spec(&args)?)?;
     if let Err(e) = engine::start(&config) {
         let _ = std::fs::remove_dir_all(machines::dir(&config.name));
         return Err(e);
     }
+    if args.has(&["-d", "--detach"]) {
+        println!("{}", config.id);
+        return Ok(0);
+    }
+    let code = crate::attach::join_main(&config, true)?;
+    settle(&config);
+    Ok(code)
+}
+
+/// Waits until the machine process has let the container go, and removed it when it was made to be, so that a command
+/// run right after this one finds the container stopped, or gone.
+fn settle(config: &machines::Config) {
+    let began = std::time::Instant::now();
+    let left = || machines::running(config) || (config.auto_remove && machines::dir(&config.name).exists());
+    while left() && began.elapsed() < std::time::Duration::from_secs(10) {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+/// `create`: makes a container without starting it.
+pub fn create(args: &[String]) -> Result<()> {
+    let config = engine::create(create_spec(&parse_run(args)?)?)?;
     println!("{}", config.id);
     Ok(())
 }
@@ -127,13 +160,20 @@ fn for_each(names: &[String], mut each: impl FnMut(&str) -> Result<()>) -> Resul
     }
 }
 
-pub fn start(args: &[String]) -> Result<()> {
+pub fn start(args: &[String]) -> Result<i32> {
     let args = Args::parse(args, &[])?;
+    if args.has(&["-a", "--attach"]) {
+        let [name] = args.rest.as_slice() else { bail!("start --attach takes one container") };
+        let config = engine::find(name)?;
+        engine::start(&config)?;
+        return crate::attach::join_main(&config, false);
+    }
     for_each(&args.rest, |name| {
         engine::start(&engine::find(name)?)?;
         println!("{name}");
         Ok(())
     })
+    .map(|()| 0)
 }
 
 pub fn stop(args: &[String]) -> Result<()> {
@@ -243,50 +283,17 @@ pub fn exec(args: &[String]) -> Result<i32> {
             env.push(pair);
         }
     }
-    let input = args.has(&["-i", "--interactive", "-it", "-ti"]);
+    let input = args.has(&["-i", "--interactive"]);
+    let tty = args.has(&["-t", "--tty"]);
     let cwd = args.one(&["-w", "--workdir"]).unwrap_or_else(|| config.workdir.clone());
-    machines::send(&mut stream, &Control::Exec(Exec { argv: argv.to_vec(), env, cwd, stdin: input }))?;
-    if input {
-        let mut to = stream.try_clone()?;
-        std::thread::spawn(move || {
-            let mut stdin = std::io::stdin().lock();
-            let mut buf = vec![0u8; 64 * 1024];
-            loop {
-                match stdin.read(&mut buf) {
-                    Ok(0) | Err(_) => {
-                        let _ = write_frame(&mut to, frame::STDIN_END, &[]);
-                        return;
-                    }
-                    Ok(n) => {
-                        if write_frame(&mut to, frame::STDIN, &buf[..n]).is_err() {
-                            return;
-                        }
-                    }
-                }
-            }
-        });
-    }
-    let mut stdout = std::io::stdout().lock();
-    let mut stderr = std::io::stderr();
-    loop {
-        match read_frame(&mut stream)? {
-            Some((frame::STDOUT, bytes)) => {
-                stdout.write_all(&bytes)?;
-                stdout.flush()?;
-            }
-            Some((frame::STDERR, bytes)) => {
-                stderr.write_all(&bytes)?;
-            }
-            Some((frame::EXIT, code)) => {
-                return Ok(i32::from_be_bytes(code.try_into().map_err(|_| anyhow!("a broken exit frame"))?));
-            }
-            Some((frame::FAILED, why)) => {
-                let why = String::from_utf8_lossy(&why);
-                eprintln!("OCI runtime exec failed: {why}");
-                return Ok(if why.contains("No such file") { 127 } else { 126 });
-            }
-            Some(_) => {}
-            None => bail!("the machine stopped while the command ran"),
+    let size = if tty { crate::terminal::size() } else { None };
+    machines::send(&mut stream, &Control::Exec(Exec { argv: argv.to_vec(), env, cwd, stdin: input, tty, size }))?;
+    match crate::attach::session(stream, input, tty)? {
+        crate::attach::End::Exit(code) => Ok(code),
+        crate::attach::End::Failed(why) => {
+            eprintln!("OCI runtime exec failed: {why}");
+            Ok(if why.contains("No such file") { 127 } else { 126 })
         }
+        crate::attach::End::Closed => bail!("the machine stopped while the command ran"),
     }
 }

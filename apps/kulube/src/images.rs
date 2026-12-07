@@ -36,7 +36,8 @@ fn tags_path() -> PathBuf {
     dir().join("tags.json")
 }
 
-fn tags() -> Result<BTreeMap<String, String>> {
+/// Every tag, with the id it names.
+pub fn tags() -> Result<BTreeMap<String, String>> {
     match std::fs::read(tags_path()) {
         Ok(bytes) => serde_json::from_slice(&bytes).context("the image tags cannot be read"),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),

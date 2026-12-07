@@ -1,30 +1,39 @@
 //! The background process of one running machine (`kulube machine-process NAME`). It holds the virtual machine, which
-//! lives only as long as the process that made it, starts the image's command in it, and answers on the machine's
-//! socket: a process to run is passed through to the agent, byte for byte, and a stop shuts the machine down. It ends
-//! when the machine stops, by a stop or by itself.
+//! lives only as long as the process that made it, starts the image's command in it, keeps what that process says and
+//! how it ends (`crate::output`), serves the published ports, and answers on the machine's socket: a process to run is
+//! passed through to the agent, byte for byte, a client may join the machine's process, and a stop shuts the machine
+//! down. It ends when the machine stops, by a stop or by itself.
 
 use crate::guest::Guest;
 use crate::local::{UnixListener, UnixStream};
 use crate::machines::{self, Config, Control};
-use crate::{base, disk, initramfs, paths, vm};
+use crate::output::{self, Record};
+use crate::{base, disk, initramfs, paths, ports, vm};
 use anyhow::{Context, Result, anyhow, bail};
-use kulube_protocol::{Exec, PORT, Request, write_request};
+use kulube_protocol::{Exec, PORT, Request, frame, read_frame, write_frame, write_request};
 use std::io::{Read, Write};
 use std::net::Shutdown;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
 /// How long a machine has to boot until its agent answers.
 const BOOT: Duration = Duration::from_secs(60);
 /// How long past its grace a stop waits for the guest before cutting the power.
 const CUT_AFTER: Duration = Duration::from_secs(15);
+/// How long the process waits, once the machine has stopped, for the exit of its process to be kept.
+const KEEP_EXIT: Duration = Duration::from_secs(3);
+/// The exit code kept when the machine stopped without its process's exit being heard: its power was cut.
+const CUT: i32 = 137;
+/// How long a client that does not read may hold up the machine's output.
+const SLOW_CLIENT: Duration = Duration::from_secs(5);
 
 pub fn run(name: &str) -> Result<()> {
     let config = machines::load(name)?.ok_or_else(|| anyhow!("no machine {name}"))?;
     let socket = machines::socket(&config);
     std::fs::create_dir_all(socket.parent().expect("sockets have a folder"))?;
     let _ = std::fs::remove_file(&socket);
+    let bound = ports::bind(&config.ports)?;
 
     let initrd = machines::dir(name).join("initrd.cpio");
     initramfs::write_with_agent(&paths::agent()?, &initrd)?;
@@ -62,21 +71,38 @@ pub fn run(name: &str) -> Result<()> {
     };
     let machine = Arc::new(vm::Machine::new(&spec)?);
     machine.start()?;
-    let started = (|| -> Result<()> {
+    let started = (|| -> Result<vm::Stream> {
         let guest = Guest::wait(&machine, BOOT)?;
-        let exec =
-            Exec { argv: config.argv.clone(), env: config.env.clone(), cwd: config.workdir.clone(), stdin: false };
+        let exec = Exec {
+            argv: config.argv.clone(),
+            env: config.env.clone(),
+            cwd: config.workdir.clone(),
+            stdin: config.stdin,
+            tty: config.tty,
+            size: None,
+        };
         let mut stream = guest.open(&Request::Start(exec))?;
-        match kulube_protocol::read_frame(&mut stream)? {
-            Some((kulube_protocol::frame::EXIT, _)) => Ok(()),
-            Some((kulube_protocol::frame::FAILED, why)) => bail!("{}", String::from_utf8_lossy(&why)),
+        match read_frame(&mut stream)? {
+            Some((frame::STARTED, _)) => Ok(stream),
+            Some((frame::FAILED, why)) => bail!("{}", String::from_utf8_lossy(&why)),
             _ => bail!("the agent did not answer the start"),
         }
     })();
-    if let Err(e) = started {
-        let _ = machine.stop();
-        return Err(e.context("the machine could not start its process"));
+    let from_agent = match started {
+        Ok(stream) => stream,
+        Err(e) => {
+            let _ = machine.stop();
+            return Err(e.context("the machine could not start its process"));
+        }
+    };
+    let given = bound.iter().map(|(_, port)| port.clone()).collect();
+    output::save_state(name, &output::State { started_ns: output::now_ns(), ports: given, ..Default::default() })?;
+    let hub = Arc::new(Hub::new(&config, from_agent.try_clone()?)?);
+    {
+        let hub = hub.clone();
+        std::thread::spawn(move || hub.follow(from_agent));
     }
+    ports::serve(bound, machine.clone());
 
     let listener = UnixListener::bind(&socket).context("the machine's socket could not be made")?;
     crate::reclaim::spawn(machine.clone());
@@ -85,13 +111,16 @@ pub fn run(name: &str) -> Result<()> {
         let machine = machine.clone();
         let socket = socket.clone();
         let stopping = stopping.clone();
+        let hub = hub.clone();
+        let config = config.clone();
         std::thread::spawn(move || {
             while machine.running() || stopping.load(Ordering::SeqCst) {
                 std::thread::sleep(Duration::from_millis(250));
             }
             eprintln!("kulube: the machine has stopped");
             let _ = std::fs::remove_file(&socket);
-            std::process::exit(0);
+            hub.wait_done(KEEP_EXIT);
+            end(&config);
         });
     }
     for stream in listener.incoming() {
@@ -100,13 +129,23 @@ pub fn run(name: &str) -> Result<()> {
         let socket = socket.clone();
         let stopping = stopping.clone();
         let config = config.clone();
+        let hub = hub.clone();
         std::thread::spawn(move || {
-            if let Err(e) = serve(stream, &machine, &config, &socket, &stopping) {
+            if let Err(e) = serve(stream, &machine, &config, &socket, &stopping, &hub) {
                 eprintln!("kulube: a client: {e:#}");
             }
         });
     }
     Ok(())
+}
+
+/// Ends the machine process, removing the container first when it was made to be removed once it ended.
+fn end(config: &Config) -> ! {
+    if config.auto_remove {
+        let _ = std::fs::remove_dir_all(machines::dir(&config.name));
+        let _ = crate::images::collect(&config.image_id);
+    }
+    std::process::exit(0);
 }
 
 fn serve(
@@ -115,6 +154,7 @@ fn serve(
     config: &Config,
     socket: &std::path::Path,
     stopping: &AtomicBool,
+    hub: &Hub,
 ) -> Result<()> {
     let control = match machines::receive(&mut client) {
         Ok(control) => control,
@@ -129,6 +169,8 @@ fn serve(
             write_request(&mut agent, &Request::Exec(exec))?;
             relay(client, agent)
         }
+        Control::Attach { stdin, logs } => hub.attach(client, stdin, logs),
+        Control::Resize { rows, cols } => hub.resize(rows, cols),
         Control::Reclaim => {
             let answer = match crate::reclaim::round(machine) {
                 Ok(Some(given)) => format!("gave {} MB back\n", given >> 20),
@@ -145,9 +187,123 @@ fn serve(
             if let Err(e) = &clean {
                 eprintln!("kulube: {} stopped without a clean disk: {e:#}", config.name);
             }
+            hub.wait_done(KEEP_EXIT);
             drop(client);
-            std::process::exit(0);
+            end(config);
         }
+    }
+}
+
+/// The machine's own process as the machine process sees it: its log, the clients joined to it, the way to its input,
+/// and its end.
+struct Hub {
+    name: String,
+    joined: Mutex<Joined>,
+    to_agent: Mutex<vm::Stream>,
+    done: Mutex<bool>,
+    ended: Condvar,
+}
+
+struct Joined {
+    log: output::Writer,
+    clients: Vec<UnixStream>,
+    exit: Option<i32>,
+}
+
+impl Hub {
+    fn new(config: &Config, to_agent: vm::Stream) -> Result<Hub> {
+        Ok(Hub {
+            name: config.name.clone(),
+            joined: Mutex::new(Joined { log: output::Writer::open(&config.name)?, clients: Vec::new(), exit: None }),
+            to_agent: Mutex::new(to_agent),
+            done: Mutex::new(false),
+            ended: Condvar::new(),
+        })
+    }
+
+    /// Keeps and passes on what the agent sends of the process until its exit, or until the machine is gone.
+    fn follow(&self, mut from_agent: vm::Stream) {
+        let code = loop {
+            match read_frame(&mut from_agent) {
+                Ok(Some((kind @ (frame::STDOUT | frame::STDERR), bytes))) => {
+                    let mut joined = self.joined.lock().unwrap_or_else(|p| p.into_inner());
+                    let record = Record { kind, time_ns: output::now_ns(), bytes };
+                    if let Err(e) = joined.log.append(&record) {
+                        eprintln!("kulube: the log was not written: {e:#}");
+                    }
+                    joined.clients.retain_mut(|client| write_frame(client, kind, &record.bytes).is_ok());
+                }
+                Ok(Some((frame::EXIT, payload))) => {
+                    break payload.try_into().map(i32::from_be_bytes).unwrap_or(CUT);
+                }
+                Ok(Some(_)) => {}
+                Ok(None) | Err(_) => break CUT,
+            }
+        };
+        let mut state = output::state(&self.name);
+        state.finished_ns = output::now_ns();
+        state.exit_code = Some(code);
+        if let Err(e) = output::save_state(&self.name, &state) {
+            eprintln!("kulube: the exit was not kept: {e:#}");
+        }
+        let mut joined = self.joined.lock().unwrap_or_else(|p| p.into_inner());
+        joined.exit = Some(code);
+        for client in &mut joined.clients {
+            let _ = write_frame(client, frame::EXIT, &code.to_be_bytes());
+            let _ = client.shutdown(Shutdown::Both);
+        }
+        joined.clients.clear();
+        drop(joined);
+        *self.done.lock().unwrap_or_else(|p| p.into_inner()) = true;
+        self.ended.notify_all();
+    }
+
+    fn wait_done(&self, limit: Duration) {
+        let done = self.done.lock().unwrap_or_else(|p| p.into_inner());
+        let _ = self.ended.wait_timeout_while(done, limit, |done| !*done);
+    }
+
+    /// Joins a client to the process. What was said before is sent first when asked for, under the same lock as what
+    /// comes after, so that nothing is lost or sent twice between the two.
+    fn attach(&self, mut client: UnixStream, stdin: bool, logs: bool) -> Result<()> {
+        let _ = client.set_write_timeout(Some(SLOW_CLIENT));
+        {
+            let mut joined = self.joined.lock().unwrap_or_else(|p| p.into_inner());
+            if logs {
+                let (records, _) = output::read_from(&self.name, 0)?;
+                for record in records {
+                    write_frame(&mut client, record.kind, &record.bytes)?;
+                }
+            }
+            if let Some(code) = joined.exit {
+                write_frame(&mut client, frame::EXIT, &code.to_be_bytes())?;
+                return Ok(());
+            }
+            joined.clients.push(client.try_clone()?);
+        }
+        if !stdin {
+            return Ok(());
+        }
+        loop {
+            match read_frame(&mut client) {
+                Ok(Some((kind @ (frame::STDIN | frame::STDIN_END | frame::RESIZE), payload))) => {
+                    let mut to_agent = self.to_agent.lock().unwrap_or_else(|p| p.into_inner());
+                    if write_frame(&mut *to_agent, kind, &payload).is_err() {
+                        return Ok(());
+                    }
+                }
+                Ok(Some(_)) => {}
+                Ok(None) | Err(_) => return Ok(()),
+            }
+        }
+    }
+
+    fn resize(&self, rows: u16, cols: u16) -> Result<()> {
+        let mut size = rows.to_be_bytes().to_vec();
+        size.extend_from_slice(&cols.to_be_bytes());
+        let mut to_agent = self.to_agent.lock().unwrap_or_else(|p| p.into_inner());
+        write_frame(&mut *to_agent, frame::RESIZE, &size)?;
+        Ok(())
     }
 }
 
