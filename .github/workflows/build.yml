@@ -1,0 +1,59 @@
+name: Build
+
+# Builds the kulube program of a release for the systems whose own linker and C compiler it needs: Windows and Linux.
+# scripts/package.sh then puts each beside the agent and the kernel. A branch under release/ runs it before the tag,
+# so the programs of a release are built and looked at before anything is published.
+on:
+  push:
+    branches: ['release/**']
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: kulube for windows-amd64
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+      - run: rustup toolchain install
+      - run: cargo build --release --locked -p kulube
+      - uses: actions/upload-artifact@v7
+        with:
+          name: kulube-windows-amd64
+          path: target/release/kulube.exe
+          if-no-files-found: error
+          retention-days: 14
+
+  linux:
+    name: kulube for ${{ matrix.platform }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-amd64
+            runner: ubuntu-latest
+          - platform: linux-arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v6
+      # Built on Debian 12 so the program needs no newer glibc (2.36) than the first release asked for.
+      - run: |
+          docker run --rm -v "$PWD:/work" -w /work debian:bookworm sh -euc '
+            apt-get update -qq
+            apt-get install -y -qq --no-install-recommends ca-certificates curl gcc g++ make cmake perl >/dev/null
+            curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+            . "$HOME/.cargo/env"
+            rustup toolchain install
+            cargo build --release --locked -p kulube
+            chown "$(stat -c %u:%g .)" -R target
+          '
+      - uses: actions/upload-artifact@v7
+        with:
+          name: kulube-${{ matrix.platform }}
+          path: target/release/kulube
+          if-no-files-found: error
+          retention-days: 14
