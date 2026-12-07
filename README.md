@@ -61,6 +61,9 @@ the agent and the kernel side by side, the kernel's configuration, and the licen
 unless `KULUBE_SIGN_IDENTITY` names a Developer ID; Gatekeeper stops a downloaded program that is not signed with a
 Developer ID and notarized.
 
+An archive is installed by unpacking it into `bin` in the data folder (`bin/kulube`, `bin/kulube.exe` on Windows),
+where programs that use kulube in place of docker look for it when it is not on `PATH`.
+
 ## License
 
 Apache License 2.0. The kernel is under the GNU GPL version 2; see `NOTICE`.
