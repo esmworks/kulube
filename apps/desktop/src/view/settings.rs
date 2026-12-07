@@ -54,7 +54,7 @@ fn server(s: &App, k: &Kit) -> El {
 }
 
 fn docker(s: &App, k: &Kit) -> El {
-    let line = format!("export DOCKER_HOST=unix://{}", s.socket.display());
+    let line = format!("export DOCKER_HOST=\"unix://{}\"", s.socket.display());
     let copied = line.clone();
     let code = row()
         .key("docker-host")
@@ -63,7 +63,7 @@ fn docker(s: &App, k: &Kit) -> El {
         .padding(10.0)
         .radius(k.radius.md)
         .fill(k.c.layer_01)
-        .child(text(line).font(k.ty.mono).color(k.c.text_base).selectable(true).truncate());
+        .child(text(line).font(k.ty.mono).color(k.c.text_base).selectable(true).wrap().grow(1.0).shrink());
     let copy = Button::new("Copy")
         .variant(ButtonVariant::Neutral)
         .on_press_tx(move |_: &mut App, tx| tx.copy(copied.clone()))

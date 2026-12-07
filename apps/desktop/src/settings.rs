@@ -175,7 +175,7 @@ impl App {
         if self.tab != crate::Tab::Settings {
             return;
         }
-        let Some(id) = self.selected.clone() else { return };
+        let Some(id) = self.chosen().map(|c| c.id.clone()) else { return };
         if self.details.of.as_ref() != Some(&id) {
             self.details = Details { of: Some(id.clone()), ..Details::default() };
         }
