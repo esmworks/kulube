@@ -546,7 +546,7 @@ dependencies = [
 
 [[package]]
 name = "kulube"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "block2",
@@ -569,7 +569,7 @@ dependencies = [
 
 [[package]]
 name = "kulube-agent"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "kulube-protocol",
  "libc",
@@ -580,7 +580,7 @@ dependencies = [
 
 [[package]]
 name = "kulube-protocol"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",

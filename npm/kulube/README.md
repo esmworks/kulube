@@ -1,12 +1,13 @@
 # kulube
 
-Runs Linux machines on macOS, Windows and Linux, and takes the docker commands a program already gives (`run -d`,
-`exec [-i]`, `inspect`, `stop`, `start`, `rm`, `volume rm`, `build`, `image inspect`, `rmi`, `version`), so the
-program can use it in place of docker. Each machine is a virtual machine of its own.
+Runs each container in a Linux virtual machine of its own, on macOS, Windows and Linux. A container shares no kernel,
+files or processes with the host or with the other containers, which makes it a place for code you do not trust,
+such as what an AI agent writes. It takes docker's commands (`run`, `exec`, `ps`, `logs`, `cp`, `build`, ...), and
+`kulube serve` serves docker's Engine API, so docker's own command line and compose can drive it.
 
 ```sh
 npm install -g kulube
-kulube run-once alpine:3.20 uname -a
+kulube run --rm alpine:3.20 uname -a
 ```
 
 This package holds only a small starter; npm installs the program for this computer with it

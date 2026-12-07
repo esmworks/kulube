@@ -1,7 +1,7 @@
 {
   "name": "kulube",
   "version": "0.0.0",
-  "description": "Runs Linux machines on macOS, Windows and Linux, and takes the docker commands a program already gives",
+  "description": "Runs each container in a Linux virtual machine of its own, on macOS, Windows and Linux, and speaks docker's commands and Engine API",
   "license": "Apache-2.0",
   "repository": {
     "type": "git",
@@ -9,7 +9,7 @@
   },
   "homepage": "https://github.com/esmworks/kulube#readme",
   "bugs": "https://github.com/esmworks/kulube/issues",
-  "keywords": ["virtual-machine", "docker", "linux", "hypervisor", "sandbox"],
+  "keywords": ["virtual-machine", "docker", "container", "compose", "linux", "hypervisor", "sandbox"],
   "bin": {
     "kulube": "bin/kulube.js"
   },
