@@ -36,7 +36,8 @@ fn describe(name: &str) -> Value {
     })
 }
 
-fn names() -> Vec<String> {
+/// Every volume's name, sorted.
+pub(super) fn names() -> Vec<String> {
     let Ok(entries) = std::fs::read_dir(crate::paths::home().join("volumes")) else { return Vec::new() };
     let ext = format!(".{}", crate::disk::EXT);
     let mut names: Vec<String> = entries

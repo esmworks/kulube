@@ -61,6 +61,20 @@ fn all() -> Result<Vec<Network>> {
     Ok(networks)
 }
 
+/// Every network's name, the built-in ones first: read from the records' file names alone, so it is cheap to ask often.
+pub(super) fn names() -> Vec<String> {
+    let mut names: Vec<String> = BUILT_IN.iter().map(|n| n.to_string()).collect();
+    if let Ok(entries) = std::fs::read_dir(dir()) {
+        let mut kept: Vec<String> = entries
+            .flatten()
+            .filter_map(|e| e.file_name().to_str().and_then(|n| n.strip_suffix(".json")).map(str::to_string))
+            .collect();
+        kept.sort();
+        names.extend(kept);
+    }
+    names
+}
+
 /// The name of the network a name or an id means; refused as docker refuses when there is none.
 pub fn name_of(reference: &str) -> Result<String> {
     Ok(find(reference)?.name)
