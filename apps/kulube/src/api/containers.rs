@@ -493,7 +493,13 @@ pub fn pump(
             loop {
                 match input.read(&mut buf) {
                     Ok(0) | Err(_) => {
-                        let _ = write_frame(&mut *to.lock().unwrap_or_else(|p| p.into_inner()), frame::STDIN_END, &[]);
+                        let mut to = to.lock().unwrap_or_else(|p| p.into_inner());
+                        let _ = write_frame(&mut *to, frame::STDIN_END, &[]);
+                        // A terminal's input ends only when the terminal closes, which hangs up what runs in it: the
+                        // process would otherwise wait at its prompt with nobody to see it, as nothing it writes fails.
+                        if tty {
+                            let _ = to.shutdown(std::net::Shutdown::Write);
+                        }
                         return;
                     }
                     Ok(n) => {
