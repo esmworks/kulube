@@ -33,6 +33,11 @@ const MIB: u64 = 1 << 20;
 /// What the balloon holds of the guest's memory. Each background process runs one machine, so one count is enough.
 static HELD: Mutex<u64> = Mutex::new(0);
 
+/// What the balloon holds of the guest's memory now: pages the guest counts as used that no process of it uses.
+pub fn held() -> u64 {
+    *HELD.lock().unwrap_or_else(|p| p.into_inner())
+}
+
 pub fn spawn(machine: Arc<Machine>) {
     std::thread::spawn(move || {
         let mut last_round = Instant::now();

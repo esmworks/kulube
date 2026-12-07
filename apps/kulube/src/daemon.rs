@@ -73,6 +73,11 @@ pub fn run(name: &str) -> Result<()> {
     machine.start()?;
     let started = (|| -> Result<vm::Stream> {
         let guest = Guest::wait(&machine, BOOT)?;
+        // The card boots joined, for the kernel takes its address then; one that may not reach the internet is taken
+        // off before the machine's own process starts, so nothing in it ever runs online.
+        if config.network && !machines::online(&config) {
+            machine.set_internet(false).context("the machine's internet could not be switched off")?;
+        }
         if let Err(e) = neighbors::join(&config, machine.clone()) {
             eprintln!("kulube: {} is not on its networks: {e:#}", config.name);
         }
@@ -145,6 +150,21 @@ pub fn run(name: &str) -> Result<()> {
     Ok(())
 }
 
+/// A clock tick of the guest's `/proc/stat`: Linux counts them in hundredths of a second for every architecture.
+const TICK_NS: u64 = 10_000_000;
+
+fn usage(machine: &vm::Machine, config: &Config) -> Result<machines::Usage> {
+    let memory = Guest::wait(machine, Duration::from_secs(5))?.memory(false)?;
+    let held = crate::reclaim::held();
+    Ok(machines::Usage {
+        memory: memory.total.saturating_sub(memory.spare).saturating_sub(held),
+        memory_limit: memory.total.min(config.memory_mb << 20).max(1),
+        cpu_ns: memory.cpu.map(|(busy, _, _)| busy * TICK_NS),
+        system_ns: memory.cpu.map(|(_, total, _)| total * TICK_NS),
+        cpus: memory.cpu.map_or(config.cpus as u32, |(_, _, cpus)| cpus),
+    })
+}
+
 /// Ends the machine process, removing the container first when it was made to be removed once it ended.
 fn end(config: &Config) -> ! {
     if config.auto_remove {
@@ -182,6 +202,28 @@ fn serve(
             let mut agent = machine.connect(PORT)?;
             write_request(&mut agent, &request)?;
             relay(client, agent)
+        }
+        Control::Internet { on } => {
+            let answer = match machine.set_internet(on) {
+                Ok(()) => "\n".to_string(),
+                Err(e) => format!("{e:#}\n"),
+            };
+            client.write_all(answer.as_bytes())?;
+            Ok(())
+        }
+        Control::Sync => {
+            // The agent writes everything out before it drops the clean page cache, which costs an idle guest nothing.
+            let answer = match Guest::wait(machine, Duration::from_secs(5)).and_then(|guest| guest.memory(true)) {
+                Ok(_) => "\n".to_string(),
+                Err(e) => format!("{e:#}\n"),
+            };
+            client.write_all(answer.as_bytes())?;
+            Ok(())
+        }
+        Control::Usage => {
+            let usage = usage(machine, config).map_err(|e| format!("{e:#}"));
+            client.write_all(format!("{}\n", serde_json::to_string(&usage)?).as_bytes())?;
+            Ok(())
         }
         Control::Refresh => {
             neighbors::refresh();

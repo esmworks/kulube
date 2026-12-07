@@ -8,7 +8,9 @@ mod events;
 mod exec;
 mod http;
 mod images;
-mod networks;
+pub(crate) mod networks;
+mod snapshots;
+mod stats;
 mod system;
 
 pub use containers::default_network;
@@ -136,6 +138,12 @@ fn route(c: &mut Connection, r: &Request) -> Result<After> {
         ("DELETE", ["containers", id]) => containers::remove(c, r, id),
         ("POST", ["containers", id, "attach"]) => containers::attach(c, r, id),
         ("POST", ["containers", id, "resize"]) => containers::resize(c, r, id),
+        ("POST", ["containers", id, "internet"]) => networks::internet(c, r, id),
+        ("GET", ["containers", id, "stats"]) => stats::stats(c, r, id),
+        ("GET", ["containers", id, "snapshots"]) => snapshots::list(c, id),
+        ("POST", ["containers", id, "snapshots"]) => snapshots::take(c, r, id),
+        ("POST", ["containers", id, "snapshots", name, "restore"]) => snapshots::restore(c, id, name),
+        ("DELETE", ["containers", id, "snapshots", name]) => snapshots::remove(c, id, name),
         ("GET", ["containers", id, "logs"]) => containers::logs(c, r, id),
         ("HEAD", ["containers", id, "archive"]) => containers::archive_stat(c, r, id),
         ("GET", ["containers", id, "archive"]) => containers::archive_get(c, r, id),

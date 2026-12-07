@@ -54,6 +54,23 @@ pub fn clone(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
+/// A copy of a disk that stands alone: a clone where a clone does not lean on its source, as on macOS and Linux.
+#[cfg(not(windows))]
+pub fn copy(from: &Path, to: &Path) -> Result<()> {
+    clone(from, to)
+}
+
+/// Whether `copy` can be taken of a running machine's disk: on Windows the machine holds it open.
+pub const COPIES_WHILE_RUNNING: bool = cfg!(not(windows));
+
+/// A copy of a disk that stands alone. A Windows clone is a differencing disk that leans on its source, which a
+/// container's root disk is not fit for, as it keeps changing: a whole copy, which keeps the root's own parent.
+#[cfg(windows)]
+pub fn copy(from: &Path, to: &Path) -> Result<()> {
+    std::fs::copy(from, to)?;
+    Ok(())
+}
+
 #[cfg(windows)]
 pub use self::vhd::{clone, create};
 

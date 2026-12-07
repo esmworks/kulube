@@ -65,6 +65,15 @@ it. What differs from docker:
   address. TCP only for now: no UDP between containers, and no IPv6. As with docker, the default `bridge` network
   gives no names. Through kulube, containers that share no network cannot reach each other; on Windows their
 network cards still can (see above).
+- **The internet** of a container can be switched off while it keeps its networks and its peers: made with the
+  label `kulube.internet=off`, or switched at any time with `POST /containers/{id}/internet` and `{"On": false}`.
+  The host takes its network card off, so nothing in the container can switch it back. A container only on
+  `--internal` networks has no internet either. Not on Windows yet, where such a container does not start.
+- **Stats** (`docker stats`) are the guest's: the memory its processes use and its CPUs' time.
+- **Snapshots** are kulube's own: `GET` and `POST /containers/{id}/snapshots` (`{"Name": "..."}`) list and take a
+  copy of a container's root disk, running or not, `POST /containers/{id}/snapshots/{name}/restore` puts a stopped
+  container back to one, and `DELETE` removes one. Its volumes are not in it. On Windows the container must be
+  stopped to take one.
 - **Windows.** Whether the docker command line there reaches the socket (it expects a named pipe) has not been
   tried.
 

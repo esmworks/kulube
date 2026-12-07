@@ -265,6 +265,12 @@ impl Machine {
         self.memory_bytes
     }
 
+    /// Switching a running machine's internet is not done on Windows yet: refused, so that a machine meant to be
+    /// offline does not start online.
+    pub fn set_internet(&self, _on: bool) -> Result<()> {
+        bail!("switching a machine's internet is not supported on Windows yet")
+    }
+
     /// Asks the guest, through its memory balloon, to keep only `bytes` of its memory; the pages it hands over go back
     /// to the host. Setting it to `memory_bytes` gives them all back to the guest.
     pub fn set_balloon_target(&self, bytes: u64) -> Result<()> {

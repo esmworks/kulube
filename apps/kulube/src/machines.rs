@@ -7,7 +7,7 @@ use anyhow::{Context, Result, bail};
 use kulube_protocol::Exec;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::io::{Read, Write};
+use std::io::{BufRead, Read, Write};
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -50,6 +50,10 @@ pub struct Config {
     /// The container's address on its networks, given at its first start on one (`crate::neighbors`).
     #[serde(default)]
     pub address: Option<String>,
+    /// Whether the container's internet is switched off: it keeps its networks and its peers, but its network card
+    /// reaches nothing beyond the host. Off is the exception, so a machine made before the switch reads as online.
+    #[serde(default)]
+    pub offline: bool,
 }
 
 /// A container's TCP port published on one of the host's. A host port of 0 takes any free one.
@@ -84,6 +88,40 @@ pub enum Control {
     Inbound { from: String, port: u16 },
     /// Has the machine look again at who shares its networks; answered with a line once it has.
     Refresh,
+    /// Joins the machine's network card to the internet or takes it off; answered with an empty line once done, or a
+    /// line saying why not.
+    Internet { on: bool },
+    /// Reads what the machine uses; answered with a line of `Usage` in JSON.
+    Usage,
+    /// Has the guest write what it holds to its disks; answered with an empty line once it has, or a line saying why
+    /// not.
+    Sync,
+}
+
+/// What a running machine uses, as its guest counts it.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct Usage {
+    /// Memory its processes use: neither free, nor page cache they do not map, nor held by the balloon.
+    pub memory: u64,
+    pub memory_limit: u64,
+    /// Nanoseconds its CPUs spent working, and in all, since it booted.
+    pub cpu_ns: Option<u64>,
+    pub system_ns: Option<u64>,
+    pub cpus: u32,
+}
+
+/// What the running machine uses, or `None` when it is not running.
+pub fn usage(config: &Config) -> Result<Option<Usage>> {
+    let Some(mut stream) = connect(config) else { return Ok(None) };
+    send(&mut stream, &Control::Usage)?;
+    let mut answer = String::new();
+    std::io::BufReader::new(stream).read_line(&mut answer)?;
+    if answer.trim().is_empty() {
+        return Ok(None);
+    }
+    let answer: std::result::Result<Usage, String> =
+        serde_json::from_str(&answer).context("the machine's usage cannot be read")?;
+    answer.map(Some).map_err(|why| anyhow::anyhow!("{why}"))
 }
 
 pub fn dir(name: &str) -> PathBuf {
@@ -114,6 +152,24 @@ pub fn mac(config: &Config) -> String {
     let first = (byte(0) & 0xfc) | 0x02;
     let rest: Vec<String> = (1..6).map(|at| format!("{:02x}", byte(at))).collect();
     format!("{first:02x}:{}", rest.join(":"))
+}
+
+/// Whether the machine may reach the internet: it has a network card, its switch is on, and one of its networks is not
+/// internal, as docker gives the internet to a container on any network that is not.
+pub fn online(config: &Config) -> bool {
+    config.network && !config.offline && config.networks.keys().any(|name| !crate::api::networks::internal(name))
+}
+
+/// Tells the running machine whether it may reach the internet now; nothing to do when it is not running.
+pub fn apply_internet(config: &Config) -> Result<()> {
+    let Some(mut stream) = connect(config) else { return Ok(()) };
+    send(&mut stream, &Control::Internet { on: online(config) })?;
+    let mut answer = String::new();
+    std::io::BufReader::new(stream).read_line(&mut answer)?;
+    match answer.trim() {
+        "" => Ok(()),
+        why => bail!("{why}"),
+    }
 }
 
 pub fn valid_name(name: &str) -> bool {
@@ -246,6 +302,7 @@ mod tests {
             auto_remove: false,
             networks: BTreeMap::new(),
             address: None,
+            offline: false,
         };
         assert_eq!(mac(&config), "fe:ee:dd:cc:bb:aa");
     }

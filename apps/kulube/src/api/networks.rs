@@ -32,6 +32,15 @@ fn path(name: &str) -> PathBuf {
     dir().join(format!("{name}.json"))
 }
 
+/// Whether the network is internal, keeping the containers on it off the internet. A name with no record is not.
+pub fn internal(name: &str) -> bool {
+    !BUILT_IN.contains(&name)
+        && std::fs::read(path(name))
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Network>(&bytes).ok())
+            .is_some_and(|network| network.internal)
+}
+
 /// A network's id: made from its name, so that the built-in ones keep theirs and a name always finds the same.
 pub fn id_of(name: &str) -> String {
     use sha2::{Digest, Sha256};
@@ -202,6 +211,7 @@ fn change(r: &Request, c: &mut Connection, id: &str, join: bool) -> Result<After
     }
     machines::save(&config)?;
     crate::neighbors::changed();
+    machines::apply_internet(&config)?;
     c.empty(200)?;
     Ok(After::KeepOpen)
 }
@@ -212,4 +222,17 @@ pub fn connect(c: &mut Connection, r: &Request, id: &str) -> Result<After> {
 
 pub fn disconnect(c: &mut Connection, r: &Request, id: &str) -> Result<After> {
     change(r, c, id, false)
+}
+
+/// Switches a container's internet on or off (`{"On": bool}`), at once when it runs and from its next start in any
+/// case. Its networks and its peers stay as they are.
+pub fn internet(c: &mut Connection, r: &Request, id: &str) -> Result<After> {
+    let body = c.json(r)?;
+    let on = body.get("On").and_then(Value::as_bool).context("On is missing")?;
+    let mut config = engine::find(id)?;
+    config.offline = !on;
+    machines::save(&config)?;
+    machines::apply_internet(&config)?;
+    c.json_answer(200, &json!({ "Switch": on, "Reaches": machines::online(&config) }))?;
+    Ok(After::KeepOpen)
 }

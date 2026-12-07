@@ -250,6 +250,14 @@ impl Machine {
         Ok(())
     }
 
+    /// Brings the network card's link up or down, while the machine runs; QEMU holds the link, not the guest.
+    pub fn set_internet(&self, on: bool) -> Result<()> {
+        let mut running = self.running.lock().unwrap_or_else(|p| p.into_inner());
+        let running = running.as_mut().context("the machine is not running")?;
+        running.qmp.execute("set_link", json!({ "name": "net", "up": on }))?;
+        Ok(())
+    }
+
     /// Whether the machine is still on: QEMU ends when the guest powers off.
     pub fn running(&self) -> bool {
         let mut running = self.running.lock().unwrap();

@@ -337,6 +337,7 @@ pub fn inspect(c: &mut Connection, id: &str) -> Result<After> {
             "Init": false,
         },
         "GraphDriver": { "Name": "kulube", "Data": null },
+        "Internet": { "Switch": !config.offline, "Reaches": machines::online(&config) },
         "Mounts": mounts(&config),
         "Config": {
             "Hostname": config.hostname,

@@ -45,6 +45,9 @@ pub fn find(reference: &str) -> Result<Config> {
     Err(Refusal::NoSuchContainer(reference.to_string()).into())
 }
 
+/// The label that makes a container with its internet switched off, for clients that only pass docker's fields.
+pub const INTERNET_LABEL: &str = "kulube.internet";
+
 /// What a new container is made of, as `docker run` and the Engine API's create give it.
 #[derive(Debug, Default, Clone)]
 pub struct Create {
@@ -151,6 +154,7 @@ fn make(spec: &Create, id: String, name: &str) -> Result<Config> {
         auto_remove: spec.auto_remove,
         networks: spec.networks.clone(),
         address: None,
+        offline: spec.labels.get(INTERNET_LABEL).is_some_and(|v| matches!(v.as_str(), "off" | "false" | "0")),
     };
     disk::clone(&images::disk_path(&image.id), &machines::root_disk(name))?;
     machines::save(&config)?;

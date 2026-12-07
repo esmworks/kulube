@@ -25,6 +25,11 @@ pub struct Memory {
     pub spare: u64,
     /// The one-minute load average: about how many processes wanted a CPU.
     pub load: f64,
+    /// All the guest's memory.
+    pub total: u64,
+    /// The clock ticks (hundredths of a second) its CPUs spent working and in all, and how many CPUs it has; `None`
+    /// from an agent that does not count them.
+    pub cpu: Option<(u64, u64, u32)>,
 }
 
 impl Memory {
@@ -39,7 +44,11 @@ impl Memory {
         let free = field("MemFree:")?;
         let unmapped_cache =
             (field("Cached:")? + field("Buffers:")?).saturating_sub(field("Mapped:")? + field("Shmem:")?);
-        Ok(Memory { free, spare: free + unmapped_cache, load })
+        let cpu = text.lines().find_map(|l| l.strip_prefix("CpuTicks:")).and_then(|v| {
+            let mut fields = v.split_whitespace().map(str::parse::<u64>);
+            Some((fields.next()?.ok()?, fields.next()?.ok()?, fields.next()?.ok()? as u32))
+        });
+        Ok(Memory { free, spare: free + unmapped_cache, load, total: field("MemTotal:")?, cpu })
     }
 }
 
@@ -177,5 +186,8 @@ mod tests {
         assert_eq!((memory.free, memory.load), (786432 * 1024, 2.5));
         assert_eq!(memory.spare, (786432 + 1024 + 409600 - 204800 - 40960) * 1024);
         assert!(Memory::parse("MemTotal: 1 kB\n").is_err());
+        assert_eq!((memory.total, memory.cpu), (2028544 * 1024, None));
+        let counted = Memory::parse(&format!("{text}CpuTicks: 250 1000 2\n")).unwrap();
+        assert_eq!(counted.cpu, Some((250, 1000, 2)));
     }
 }

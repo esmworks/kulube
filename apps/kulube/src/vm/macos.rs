@@ -190,6 +190,28 @@ impl Machine {
         !matches!(state, Some(VZVirtualMachineState::Stopped) | Some(VZVirtualMachineState::Error))
     }
 
+    /// Joins the network card to the host's NAT or takes it off, while the machine runs. The host holds the card, so
+    /// nothing the guest does reaches the internet while it is off; its address stays, and works again once it is on.
+    pub fn set_internet(&self, on: bool) -> Result<()> {
+        let done: Mutex<Result<(), String>> = Mutex::new(Ok(()));
+        let vm = &self.vm;
+        self.queue.exec_sync(|| {
+            let devices = unsafe { vm.lock().unwrap().0.networkDevices() };
+            let Some(card) = devices.firstObject() else {
+                *done.lock().unwrap() = Err("the machine has no network card".into());
+                return;
+            };
+            unsafe {
+                if on {
+                    card.setAttachment(Some(&VZNATNetworkDeviceAttachment::new()));
+                } else {
+                    card.setAttachment(None);
+                }
+            }
+        });
+        done.into_inner().unwrap().map_err(|e| anyhow!("{e}"))
+    }
+
     /// Stops the machine at once, as pulling its power would.
     pub fn stop(&self) -> Result<()> {
         let (tx, rx) = mpsc::channel::<Result<(), String>>();
