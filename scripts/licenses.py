@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""Writes the licenses of every crate built into kulube and its agent, for the release archive.
+"""Writes the licenses of every crate built into kulube, its agent and its desktop app, for what is shipped.
 
-Usage: scripts/licenses.py OUTPUT [TARGET...]
+Usage: scripts/licenses.py OUTPUT [TARGET...] [--in FOLDER TARGET...]...
 
-The targets are the program's and the agent's (by default the macOS program and the arm64 agent).
+The targets are the program's and the agent's (by default the macOS program and the arm64 agent). The desktop app is
+a workspace of its own: `--in apps/desktop aarch64-apple-darwin` adds the crates built into it for that target.
 
-Each license text a crate carries (LICENSE*, LICENCE*, COPYING*, NOTICE*, UNLICENSE) is written once, after the
-list of crates that carry it. A crate published without a text takes the one kept in scripts/licenses/ under its
-repository's name, copied from that repository. Failing that, a crate offered under the Apache License 2.0 is taken
-under it; its text is kulube's own LICENSE, which the archive carries. Any other crate without a text is an
-error, since shipping its code without one would break its license.
+Each license text a crate carries (LICENSE*, LICENCE*, COPYING*, NOTICE*, UNLICENSE) is written once, after the list
+of crates that carry it. A crate published without a text takes the one at the root of the git repository it is
+taken from, or the one kept in scripts/licenses/ under its repository's name, copied from that repository. Failing
+that, a crate offered under the Apache License 2.0 is taken under it; its text is kulube's own LICENSE, which the
+archive carries. Any other crate without a text is an error, since shipping its code without one would break its
+license.
 """
 
 import hashlib
@@ -23,10 +25,10 @@ NAMES = ("LICENSE", "LICENCE", "COPYING", "NOTICE", "UNLICENSE")
 KEPT = pathlib.Path(__file__).parent / "licenses"
 
 
-def shipped(target):
+def shipped(target, folder=None):
     out = subprocess.run(
         ["cargo", "metadata", "--format-version", "1", "--filter-platform", target],
-        check=True, capture_output=True, text=True,
+        check=True, capture_output=True, text=True, cwd=folder,
     ).stdout
     meta = json.loads(out)
     nodes = {n["id"]: n for n in meta["resolve"]["nodes"]}
@@ -43,18 +45,37 @@ def shipped(target):
     return [packages[i] for i in seen if packages[i]["source"] is not None]
 
 
+def texts_in(folder):
+    return sorted(f for f in folder.iterdir() if f.is_file() and f.name.upper().startswith(NAMES))
+
+
 def main():
     if len(sys.argv) < 2:
         sys.exit(__doc__)
     crates = {}
-    for target in sys.argv[2:] or DEFAULT_TARGETS:
-        for package in shipped(target):
+    builds, folder, args = [], None, sys.argv[2:]
+    while args:
+        if args[0] == "--in" and len(args) > 1:
+            folder, args = args[1], args[2:]
+            continue
+        builds.append((args[0], folder))
+        args = args[1:]
+    if not any(folder is None for _, folder in builds):
+        builds = [(target, None) for target in DEFAULT_TARGETS] + builds
+    for target, folder in dict.fromkeys(builds):
+        for package in shipped(target, folder):
             crates[(package["name"], package["version"])] = package
     texts, carriers, missing, apache = {}, {}, [], []
     for key in sorted(crates):
         package = crates[key]
         folder = pathlib.Path(package["manifest_path"]).parent
-        files = sorted(f for f in folder.iterdir() if f.is_file() and f.name.upper().startswith(NAMES))
+        files = texts_in(folder)
+        # A crate taken from a git repository's workspace keeps its license at the repository's root.
+        if not files and package["source"].startswith("git+"):
+            for parent in folder.parents:
+                files = texts_in(parent)
+                if files or (parent / ".git").exists() or parent.name.startswith(".") or parent == parent.parent:
+                    break
         kept = KEPT / f"{(package.get('repository') or '').rstrip('/').rsplit('/', 1)[-1]}.txt"
         if not files and kept.is_file():
             files = [kept]
@@ -72,7 +93,7 @@ def main():
             carriers.setdefault(digest, []).append(f"{key[0]} {key[1]} ({package['license']}), {file.name}")
     if missing:
         sys.exit("no license text in: " + ", ".join(missing))
-    parts = ["Third-party software in kulube and its agent\n", "=" * 44 + "\n\n"]
+    parts = ["Third-party software shipped with kulube\n", "=" * 39 + "\n\n"]
     if apache:
         parts.append(
             "\n".join(apache)

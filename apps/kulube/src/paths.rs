@@ -46,10 +46,20 @@ fn system_home() -> PathBuf {
     std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_default().join("kulube")
 }
 
-/// The Linux kernel machines boot: `KULUBE_KERNEL`, else `kulube-kernel` beside this program (as a release archive
-/// unpacks), else `kernel/Image` (`kernel/bzImage` on x86_64) under the home.
+/// A file that ships with this program: beside it, as a release archive unpacks, or in the `Resources` folder of the
+/// app it is in (`Kulube.app/Contents/MacOS/kulube` finds `Contents/Resources`), where an app keeps what is not its
+/// own code: the agent and the kernel are Linux's.
+fn shipped(name: &str) -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let beside = exe.with_file_name(name);
+    let in_app = exe.parent()?.parent()?.join("Resources").join(name);
+    [beside, in_app].into_iter().find(|p| p.is_file())
+}
+
+/// The Linux kernel machines boot: `KULUBE_KERNEL`, else `kulube-kernel` shipped with this program, else
+/// `kernel/Image` (`kernel/bzImage` on x86_64) under the home.
 pub fn kernel() -> Result<PathBuf> {
-    let beside = std::env::current_exe().ok().map(|exe| exe.with_file_name("kulube-kernel")).filter(|p| p.is_file());
+    let beside = shipped("kulube-kernel");
     let path = std::env::var_os("KULUBE_KERNEL")
         .map(PathBuf::from)
         .or(beside)
@@ -60,11 +70,12 @@ pub fn kernel() -> Result<PathBuf> {
     Ok(path)
 }
 
-/// The agent binary that becomes each machine's first process: `KULUBE_AGENT`, or `kulube-agent` beside this program.
+/// The agent binary that becomes each machine's first process: `KULUBE_AGENT`, or `kulube-agent` shipped with this
+/// program.
 pub fn agent() -> Result<PathBuf> {
     let path = match std::env::var_os("KULUBE_AGENT") {
         Some(path) => PathBuf::from(path),
-        None => std::env::current_exe()?.with_file_name("kulube-agent"),
+        None => shipped("kulube-agent").unwrap_or(std::env::current_exe()?.with_file_name("kulube-agent")),
     };
     if !path.is_file() {
         bail!("no agent at {} (set KULUBE_AGENT)", path.display());

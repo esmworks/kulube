@@ -99,6 +99,8 @@ after a while; the figures above are after that.
   the image's command, runs what the host asks over vsock, keeps the machine's IP, trims its disks and reports its
   memory. It also answers, with its own TCP stack, the packets the guest sends to other containers' addresses.
 - `crates/protocol`: what the two say to each other.
+- `apps/desktop`: the desktop app (`kulube-desktop`), a workspace of its own. It talks to the program only through
+  docker's Engine API, and starts a server when none answers.
 - `kernel/`: the Linux kernel the machines boot, built in a kulube machine (see its README).
 
 ## Building
@@ -115,6 +117,8 @@ Windows and Linux build the program there (`cargo build --release -p kulube`; on
 and the agent for x86_64 with `--target x86_64-unknown-linux-musl` from any host. The program looks for the agent
 beside itself (or at `KULUBE_AGENT`) and for the kernel at `KULUBE_KERNEL`, beside itself as `kulube-kernel`, or as
 `kernel/Image` (`kernel/bzImage` on x86_64) in its data folder; `kulube version` fails and says which is missing.
+Inside an app (`Kulube.app/Contents/MacOS/kulube`) it also looks for the agent and the kernel in
+`Contents/Resources`.
 
 The data folder is `KULUBE_HOME`, else `~/Library/Application Support/kulube` on macOS, `$XDG_DATA_HOME/kulube`
 (`~/.local/share/kulube`) on Linux and `%LOCALAPPDATA%\kulube` on Windows.
@@ -127,6 +131,12 @@ the agent and the kernel side by side, the kernel's configuration, and the licen
 `windows-amd64`; for all but macOS, `KULUBE_PROGRAM` names the program built on that system. On macOS it signs ad hoc
 unless `KULUBE_SIGN_IDENTITY` names a Developer ID; Gatekeeper stops a downloaded program that is not signed with a
 Developer ID and notarized.
+
+`scripts/desktop.sh` builds the desktop app, `dist/Kulube.app`, and `dist/Kulube-VERSION-macos-arm64.zip`: the app
+with the program in `Contents/MacOS` and the agent, the kernel and the licenses in `Contents/Resources`. It signs ad
+hoc, so the app opens only on the Mac that built it, unless `KULUBE_SIGN_IDENTITY` names a Developer ID; with
+`KULUBE_NOTARY_PROFILE` (a `notarytool` keychain profile) as well, it is notarized and stapled. `KULUBE_BUNDLE_ID`
+sets the bundle identifier.
 
 `scripts/npm.sh` makes the npm packages from those unpacked archives in `dist/npm`: one per platform, and `kulube`,
 which runs the one npm installed. Publish the platform packages first (`npm publish --access public` in each folder),
