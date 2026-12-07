@@ -34,6 +34,11 @@ impl Reference {
             },
         };
         let (registry, repository) = match name.split_once('/') {
+            // Docker Hub's name for people is not where its registry answers.
+            Some(("docker.io" | "index.docker.io" | "registry-1.docker.io", rest)) => {
+                let rest = if rest.contains('/') { rest.to_string() } else { format!("library/{rest}") };
+                ("registry-1.docker.io".to_string(), rest)
+            }
             Some((host, rest)) if host.contains('.') || host.contains(':') || host == "localhost" => {
                 (host.to_string(), rest.to_string())
             }
@@ -297,6 +302,9 @@ mod tests {
             ("ghcr.io", "owner/app", "sha256:ab")
         );
         assert_eq!(Reference::parse("localhost:5000/x").unwrap().version, "latest");
+        let hub = Reference::parse("docker.io/alpine:3.20").unwrap();
+        assert_eq!((hub.registry.as_str(), hub.repository.as_str()), ("registry-1.docker.io", "library/alpine"));
+        assert_eq!(Reference::parse("docker.io/moby/buildkit:x").unwrap().repository, "moby/buildkit");
     }
 
     #[test]
