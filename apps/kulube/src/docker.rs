@@ -56,7 +56,11 @@ pub fn create_spec(args: &Args) -> Result<Create> {
     let (image, command) = args.rest.split_first().context("an image is needed")?;
     let mut env = Vec::new();
     for pair in args.all(&["-e", "--env"]) {
-        env.push(if pair.contains('=') { pair } else { format!("{pair}={}", std::env::var(&pair).unwrap_or_default()) });
+        env.push(if pair.contains('=') {
+            pair
+        } else {
+            format!("{pair}={}", std::env::var(&pair).unwrap_or_default())
+        });
     }
     let mut volumes = Vec::new();
     for spec in args.all(&["-v", "--volume"]) {

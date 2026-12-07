@@ -22,6 +22,15 @@ pub enum Request {
     /// does. When it ends the machine shuts down and powers off, as a container stops with its process. The process
     /// does not depend on the connection: it keeps running when the host goes away.
     Start(Exec),
+    /// Reports what is at a path, as a JSON `PathStat` in one output frame and an exit frame, or a failure when
+    /// nothing is there.
+    Stat { path: String },
+    /// Sends what is at a path as a tar archive in output frames, then an exit frame: a file under its own name, or a
+    /// folder with everything in it under the folder's name.
+    Archive { path: String },
+    /// Takes a tar archive in input frames, up to the end of the input, and unpacks it into the folder at `path`;
+    /// answered with an exit frame or a failure.
+    Extract { path: String },
     /// Connects to a TCP port of the guest's own loopback, where a container's published port is served. Answered with
     /// a started frame, after which the connection carries the TCP stream's bytes both ways as they are, or a failure.
     Connect { port: u16 },
@@ -56,6 +65,19 @@ pub struct Exec {
     /// The terminal's rows and columns at the start.
     #[serde(default)]
     pub size: Option<(u16, u16)>,
+}
+
+/// What is at a path in the guest, as `Stat` reports it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PathStat {
+    pub name: String,
+    pub size: u64,
+    /// The Unix mode: the kind of file and its permissions.
+    pub mode: u32,
+    /// Seconds since 1970.
+    pub mtime: i64,
+    /// Where a symbolic link points; empty for anything else.
+    pub link_target: String,
 }
 
 /// Frame kinds.

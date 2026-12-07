@@ -169,6 +169,14 @@ fn serve(
             write_request(&mut agent, &Request::Exec(exec))?;
             relay(client, agent)
         }
+        Control::Files { request } => {
+            if !matches!(request, Request::Stat { .. } | Request::Archive { .. } | Request::Extract { .. }) {
+                bail!("only requests about files are passed on");
+            }
+            let mut agent = machine.connect(PORT)?;
+            write_request(&mut agent, &request)?;
+            relay(client, agent)
+        }
         Control::Attach { stdin, logs } => hub.attach(client, stdin, logs),
         Control::Resize { rows, cols } => hub.resize(rows, cols),
         Control::Reclaim => {

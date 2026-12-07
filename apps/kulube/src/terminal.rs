@@ -18,7 +18,9 @@ pub fn size() -> Option<(u16, u16)> {
 
 #[cfg(windows)]
 pub fn size() -> Option<(u16, u16)> {
-    use windows::Win32::System::Console::{CONSOLE_SCREEN_BUFFER_INFO, GetConsoleScreenBufferInfo, GetStdHandle, STD_OUTPUT_HANDLE};
+    use windows::Win32::System::Console::{
+        CONSOLE_SCREEN_BUFFER_INFO, GetConsoleScreenBufferInfo, GetStdHandle, STD_OUTPUT_HANDLE,
+    };
     let mut info = CONSOLE_SCREEN_BUFFER_INFO::default();
     unsafe { GetConsoleScreenBufferInfo(GetStdHandle(STD_OUTPUT_HANDLE).ok()?, &mut info).ok()? };
     let rows = info.srWindow.Bottom - info.srWindow.Top + 1;
@@ -71,8 +73,8 @@ impl Raw {
             let (mut in_mode, mut out_mode) = (CONSOLE_MODE::default(), CONSOLE_MODE::default());
             GetConsoleMode(input, &mut in_mode).ok()?;
             GetConsoleMode(output, &mut out_mode).ok()?;
-            let raw_in =
-                (in_mode & !(ENABLE_ECHO_INPUT | ENABLE_LINE_INPUT | ENABLE_PROCESSED_INPUT)) | ENABLE_VIRTUAL_TERMINAL_INPUT;
+            let raw_in = (in_mode & !(ENABLE_ECHO_INPUT | ENABLE_LINE_INPUT | ENABLE_PROCESSED_INPUT))
+                | ENABLE_VIRTUAL_TERMINAL_INPUT;
             SetConsoleMode(input, raw_in).ok()?;
             let _ = SetConsoleMode(output, out_mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
             Some(Raw { saved: (in_mode.0, out_mode.0) })
@@ -83,7 +85,9 @@ impl Raw {
 #[cfg(windows)]
 impl Drop for Raw {
     fn drop(&mut self) {
-        use windows::Win32::System::Console::{CONSOLE_MODE, GetStdHandle, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, SetConsoleMode};
+        use windows::Win32::System::Console::{
+            CONSOLE_MODE, GetStdHandle, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, SetConsoleMode,
+        };
         unsafe {
             if let Ok(input) = GetStdHandle(STD_INPUT_HANDLE) {
                 let _ = SetConsoleMode(input, CONSOLE_MODE(self.saved.0));

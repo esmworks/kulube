@@ -1,16 +1,17 @@
 //! kulube: bot computers as small Linux virtual machines.
 
 mod apart;
-mod attach;
-mod args;
 mod arch;
+mod args;
+mod attach;
 mod base;
 mod build;
+mod copy;
 mod daemon;
 mod disk;
 mod docker;
-mod engine;
 mod dockerfile;
+mod engine;
 mod guest;
 mod images;
 mod initramfs;
@@ -65,12 +66,15 @@ fn main() {
         Some("create") => docker::create(rest),
         Some("start") => docker::start(rest).map(|code| std::process::exit(code)),
         Some("ps") => listing::ps(rest),
-        Some("container") if rest.first().is_some_and(|w| w == "ls" || w == "list" || w == "ps") => listing::ps(&rest[1..]),
+        Some("container") if rest.first().is_some_and(|w| w == "ls" || w == "list" || w == "ps") => {
+            listing::ps(&rest[1..])
+        }
         Some("images") => listing::images(rest),
         Some("image") if rest.first().is_some_and(|w| w == "ls" || w == "list") => listing::images(&rest[1..]),
         Some("tag") => listing::tag(rest),
         Some("image") if rest.first().map(String::as_str) == Some("tag") => listing::tag(&rest[1..]),
         Some("logs") => attach::logs(rest),
+        Some("cp") => copy::cp(rest),
         Some("wait") => attach::wait(rest),
         Some("attach") => attach::attach(rest).map(|code| std::process::exit(code)),
         Some("stop") => docker::stop(rest),

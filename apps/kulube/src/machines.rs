@@ -69,6 +69,9 @@ pub enum Control {
     Attach { stdin: bool, logs: bool },
     /// Gives the machine's process's terminal a new size.
     Resize { rows: u16, cols: u16 },
+    /// Passes a request about files (`Stat`, `Archive` or `Extract`) to the agent; from then on the connection carries
+    /// the agent's frames both ways.
+    Files { request: kulube_protocol::Request },
 }
 
 pub fn dir(name: &str) -> PathBuf {

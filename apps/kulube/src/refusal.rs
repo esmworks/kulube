@@ -11,6 +11,8 @@ pub enum Refusal {
     NoSuchVolume(String),
     NoSuchExec(String),
     NoSuchNetwork(String),
+    /// A path in a container: the container's name and the path.
+    NoSuchPath(String, String),
     InvalidName(String),
     NameInUse(String),
     /// The container's id.
@@ -18,7 +20,11 @@ pub enum Refusal {
     /// The container's name.
     StillRunning(String),
     VolumeInUse(String),
-    ImageInUse { name: String, container: String, id: String },
+    ImageInUse {
+        name: String,
+        container: String,
+        id: String,
+    },
     Unsupported(String),
 }
 
@@ -30,6 +36,9 @@ impl fmt::Display for Refusal {
             Refusal::NoSuchVolume(name) => write!(f, "get {name}: no such volume"),
             Refusal::NoSuchExec(id) => write!(f, "No such exec instance: {id}"),
             Refusal::NoSuchNetwork(name) => write!(f, "network {name} not found"),
+            Refusal::NoSuchPath(container, path) => {
+                write!(f, "Could not find the file {path} in container {container}")
+            }
             Refusal::InvalidName(name) => write!(f, "Invalid container name ({name})"),
             Refusal::NameInUse(name) => write!(f, "Conflict. The container name \"/{name}\" is already in use."),
             Refusal::NotRunning(id) => write!(f, "container {id} is not running"),
@@ -57,7 +66,8 @@ impl Refusal {
             | Refusal::NoSuchImage(_)
             | Refusal::NoSuchVolume(_)
             | Refusal::NoSuchExec(_)
-            | Refusal::NoSuchNetwork(_) => 404,
+            | Refusal::NoSuchNetwork(_)
+            | Refusal::NoSuchPath(..) => 404,
             Refusal::InvalidName(_) | Refusal::Unsupported(_) => 400,
             Refusal::NameInUse(_)
             | Refusal::NotRunning(_)

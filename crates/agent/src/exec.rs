@@ -31,6 +31,9 @@ pub fn handle(stream: File) -> io::Result<()> {
         Request::Exec(exec) => run(exec, reader, writer),
         Request::Start(exec) => crate::lifecycle::run_main(exec, reader, writer),
         Request::Connect { port } => crate::forward::connect(port, reader, writer),
+        Request::Stat { path } => crate::files::stat(&path, writer),
+        Request::Archive { path } => crate::files::archive(&path, writer),
+        Request::Extract { path } => crate::files::extract(&path, reader, writer),
         Request::Memory { drop_caches } => {
             let report = crate::memory::report(drop_caches);
             let mut w = writer.lock().unwrap();

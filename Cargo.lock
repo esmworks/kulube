@@ -511,6 +511,8 @@ version = "0.1.0"
 dependencies = [
  "kulube-protocol",
  "libc",
+ "serde_json",
+ "tar",
 ]
 
 [[package]]

@@ -95,8 +95,9 @@ fn table(rows: &[Row], template: &str, first_header: &str) -> Result<()> {
         lines.push(fields.iter().map(|f| fill(f, row)).collect::<Result<_>>()?);
     }
     let columns = lines[0].len();
-    let widths: Vec<usize> =
-        (0..columns).map(|c| lines.iter().map(|l| l.get(c).map_or(0, |v| v.chars().count())).max().unwrap_or(0)).collect();
+    let widths: Vec<usize> = (0..columns)
+        .map(|c| lines.iter().map(|l| l.get(c).map_or(0, |v| v.chars().count())).max().unwrap_or(0))
+        .collect();
     for line in lines {
         let mut text = String::new();
         for (c, value) in line.iter().enumerate() {
@@ -113,7 +114,8 @@ fn table(rows: &[Row], template: &str, first_header: &str) -> Result<()> {
 /// `"sleep 600"`, cut to docker's width.
 fn command(config: &Config) -> String {
     let text = config.argv.join(" ");
-    let cut: String = if text.chars().count() > 20 { format!("{}…", text.chars().take(19).collect::<String>()) } else { text };
+    let cut: String =
+        if text.chars().count() > 20 { format!("{}…", text.chars().take(19).collect::<String>()) } else { text };
     format!("\"{cut}\"")
 }
 
@@ -176,7 +178,11 @@ pub fn ps(args: &[String]) -> Result<()> {
             println!("{id}");
             continue;
         }
-        let published = if running { state.ports.iter().map(ports::describe).collect::<Vec<_>>().join(", ") } else { String::new() };
+        let published = if running {
+            state.ports.iter().map(ports::describe).collect::<Vec<_>>().join(", ")
+        } else {
+            String::new()
+        };
         rows.push(vec![
             ("ID", id),
             ("Image", config.image.clone()),
@@ -213,7 +219,13 @@ pub fn size(bytes: u64) -> String {
         value /= 1000.0;
         unit += 1;
     }
-    let digits = if value >= 100.0 { 0 } else if value >= 10.0 { 1 } else { 2 };
+    let digits = if value >= 100.0 {
+        0
+    } else if value >= 10.0 {
+        1
+    } else {
+        2
+    };
     let text = format!("{value:.digits$}");
     let text = if text.contains('.') { text.trim_end_matches('0').trim_end_matches('.').to_string() } else { text };
     format!("{text}{}", units[unit])
@@ -240,7 +252,8 @@ pub fn images(args: &[String]) -> Result<()> {
     let wanted = args.rest.first().cloned();
     let mut rows = Vec::new();
     for (tag, id) in images::tags()? {
-        let (repository, version) = tag.rsplit_once(':').map(|(r, t)| (r.to_string(), t.to_string())).unwrap_or((tag.clone(), "latest".into()));
+        let (repository, version) =
+            tag.rsplit_once(':').map(|(r, t)| (r.to_string(), t.to_string())).unwrap_or((tag.clone(), "latest".into()));
         if wanted.as_ref().is_some_and(|w| *w != repository && *w != tag) {
             continue;
         }
