@@ -7,6 +7,7 @@ pub struct Container {
     pub id: String,
     pub name: String,
     pub image: String,
+    pub image_id: String,
     /// Docker's state word: `running`, `exited`, `created`, ...
     pub state: String,
     /// Docker's sentence for people: "Up 5 minutes", "Exited (0) 2 seconds ago".
@@ -16,6 +17,10 @@ pub struct Container {
     pub service: Option<String>,
     pub ports: Vec<Port>,
     pub created: i64,
+    /// The named volumes it mounts.
+    pub volumes: Vec<String>,
+    /// The networks it is on.
+    pub networks: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -54,16 +59,32 @@ impl Container {
             .collect();
         ports.sort_by_key(|p| (p.host, p.container));
         ports.dedup();
+        let volumes = value
+            .get("Mounts")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|m| m.get("Type").and_then(Value::as_str) == Some("volume"))
+            .filter_map(|m| m.get("Name").and_then(Value::as_str).map(str::to_owned))
+            .collect();
+        let networks = value
+            .pointer("/NetworkSettings/Networks")
+            .and_then(Value::as_object)
+            .map(|n| n.keys().cloned().collect())
+            .unwrap_or_default();
         Some(Container {
             id: text("Id"),
             name,
             image: text("Image"),
+            image_id: text("ImageID"),
             state: text("State"),
             status: text("Status"),
             project: label("com.docker.compose.project"),
             service: label("com.docker.compose.service"),
             ports,
             created: value.get("Created").and_then(Value::as_i64).unwrap_or(0),
+            volumes,
+            networks,
         })
     }
 
@@ -112,7 +133,10 @@ mod tests {
             { "Id": "a1", "Names": ["/shop-web-1"], "Image": "nginx", "State": "running", "Status": "Up 2 minutes",
               "Created": 20, "Ports": [{"IP": "0.0.0.0", "PrivatePort": 80, "PublicPort": 8080, "Type": "tcp"},
                                         {"IP": "::", "PrivatePort": 80, "PublicPort": 8080, "Type": "tcp"}],
-              "Labels": {"com.docker.compose.project": "shop", "com.docker.compose.service": "web"} },
+              "Labels": {"com.docker.compose.project": "shop", "com.docker.compose.service": "web"},
+              "Mounts": [{"Type": "volume", "Name": "shop_data", "Destination": "/data"},
+                         {"Type": "bind", "Source": "/tmp", "Destination": "/tmp"}],
+              "NetworkSettings": {"Networks": {"shop_default": {}}} },
             { "Id": "b2", "Names": ["/scratch"], "Image": "alpine:3.20", "State": "exited", "Status": "Exited (0) 1 second ago",
               "Created": 30, "Ports": [], "Labels": {} },
         ]);
@@ -122,6 +146,10 @@ mod tests {
         assert!(web.running());
         assert_eq!(web.ports, vec![Port { host: 8080, container: 80 }]);
         assert_eq!((web.project.as_deref(), web.service.as_deref()), (Some("shop"), Some("web")));
+        assert_eq!(
+            (web.volumes.clone(), web.networks.clone()),
+            (vec!["shop_data".into()], vec!["shop_default".into()])
+        );
         let groups = groups(&list);
         assert_eq!(groups.iter().map(|g| g.project).collect::<Vec<_>>(), [Some("shop"), None]);
     }

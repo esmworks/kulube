@@ -6,6 +6,9 @@ mod client;
 mod live;
 mod logs;
 mod model;
+mod places;
+mod resources;
+mod run;
 mod scenes;
 mod server;
 mod tray;
@@ -13,9 +16,11 @@ mod view;
 
 use live::{Action, Live};
 use model::Container;
+use places::{Confirm, NewForm, Place, PullForm};
+use resources::{Image, Network, Volume};
 use rune::{App as Window, AppSpec};
 use rune_kit::shell::PaneState;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Mutex;
 
@@ -29,15 +34,33 @@ pub enum Engine {
 pub struct App {
     pub engine: Engine,
     pub socket: PathBuf,
+    pub place: Place,
     pub containers: Vec<Container>,
+    pub images: Vec<Image>,
+    pub volumes: Vec<Volume>,
+    pub networks: Vec<Network>,
+    /// The chosen image's id, volume's name and network's name.
+    pub chosen_image: Option<String>,
+    pub chosen_volume: Option<String>,
+    pub chosen_network: Option<String>,
+    /// The image a finished pull named, chosen once the list has it.
+    pub wanted_image: Option<String>,
     /// The chosen container's id.
     pub selected: Option<String>,
     /// Containers an action is under way on.
     pub busy: BTreeMap<String, Action>,
     /// The last thing that went wrong, until it is dismissed.
     pub notice: Option<String>,
-    /// The container whose removal waits for a yes.
-    pub confirm_remove: Option<String>,
+    /// Images, volumes and networks a removal is under way on, as `image/<id>`, `volume/<name>`, `network/<name>`.
+    pub working: BTreeSet<String>,
+    /// The removal that waits for a yes.
+    pub confirm: Option<Confirm>,
+    pub pull: Option<PullForm>,
+    pub new_volume: Option<NewForm>,
+    pub new_network: Option<NewForm>,
+    pub run_form: Option<run::RunForm>,
+    /// What a text field edits when its dialog has just closed.
+    pub spare: rune::TextEdit,
     pub logs: logs::Logs,
     pub sidebar: PaneState,
     live: Option<Live>,
@@ -55,11 +78,25 @@ impl App {
         App {
             engine: Engine::Connecting,
             socket: server::socket(),
+            place: Place::Containers,
             containers: Vec::new(),
+            images: Vec::new(),
+            volumes: Vec::new(),
+            networks: Vec::new(),
+            chosen_image: None,
+            chosen_volume: None,
+            chosen_network: None,
+            wanted_image: None,
             selected: None,
             busy: BTreeMap::new(),
             notice: None,
-            confirm_remove: None,
+            working: BTreeSet::new(),
+            confirm: None,
+            pull: None,
+            new_volume: None,
+            new_network: None,
+            run_form: None,
+            spare: rune::TextEdit::default(),
             logs: logs::Logs::default(),
             sidebar: PaneState::new(280.0).range(200.0, 480.0),
             live: None,
@@ -121,15 +158,9 @@ impl App {
     /// A person asked for `action`: a removal waits for a yes, the rest start now.
     pub fn ask(&mut self, id: String, action: Action) {
         if action == Action::Remove {
-            self.confirm_remove = Some(id);
+            self.confirm = Some(Confirm::Container(id));
         } else {
             self.run(id, action);
-        }
-    }
-
-    pub fn confirm(&mut self) {
-        if let Some(id) = self.confirm_remove.take() {
-            self.run(id, Action::Remove);
         }
     }
 
@@ -239,7 +270,7 @@ mod tests {
         scenes::list(&mut app);
         let id = app.selected.clone().unwrap();
         app.ask(id.clone(), Action::Remove);
-        assert_eq!(app.confirm_remove.as_deref(), Some(id.as_str()));
+        assert_eq!(app.confirm, Some(Confirm::Container(id.clone())));
         assert!(app.busy.is_empty(), "nothing is removed before the yes");
     }
 

@@ -1,11 +1,17 @@
-//! The app's work with the server, all of it off the UI thread: the container list, kept current by the events
-//! stream; the shown container's followed log; and the actions a person takes, each of which can take seconds (a stop
-//! waits for the process to end). Answers reach the app through its handle.
+//! The app's work with the server, all of it off the UI thread: the lists of containers, images, volumes and networks,
+//! kept current by the events stream; the shown container's followed log; and the actions a person takes, each of
+//! which can take seconds (a stop waits for the process to end, a pull for the download). Answers reach the app
+//! through its handle.
 
 use crate::App;
-use crate::client::{Client, Closer, Demux, Kind};
+use crate::client::{Client, Closer, Demux, Kind, encode};
 use crate::model::Container;
+use crate::places::Place;
+use crate::resources::{Image, Network, Volume};
+use crate::run::Request;
 use rune::AppHandle;
+use serde_json::{Value, json};
+use std::collections::BTreeSet;
 use std::io::{BufRead, BufReader, Read};
 use std::time::Duration;
 
@@ -37,9 +43,6 @@ impl Action {
     }
 }
 
-/// `{"type":["container"]}`: only containers' events, as the URL carries it.
-const CONTAINER_EVENTS: &str = "/events?filters=%7B%22type%22%3A%5B%22container%22%5D%7D";
-
 impl Live {
     /// Asks for the list now, and puts it in the app when it comes.
     pub fn reload(&self) {
@@ -55,24 +58,57 @@ impl Live {
         });
     }
 
-    /// Keeps the list current for as long as the app runs: loads it whenever the events stream (re)connects, and
-    /// again after each burst of events. A stream that breaks is opened again a second later.
+    /// Loads the list of one kind of thing the events stream speaks of: `container`, `image`, `volume` or `network`.
+    fn load_kind(&self, kind: &str) {
+        let path = match kind {
+            "container" => return self.load(),
+            "image" => "/images/json",
+            "volume" => "/volumes",
+            "network" => "/networks",
+            _ => return,
+        };
+        let answer = self.client.get(path);
+        let kind = kind.to_string();
+        self.handle.update(move |s, _| match answer {
+            Ok(list) => match kind.as_str() {
+                "image" => s.set_images(Image::list(&list)),
+                "volume" => s.set_volumes(Volume::list(&list)),
+                _ => s.set_networks(Network::list(&list)),
+            },
+            Err(e) => s.lost(format!("{e:#}")),
+        });
+    }
+
+    fn load_all(&self) {
+        for kind in ["container", "image", "volume", "network"] {
+            self.load_kind(kind);
+        }
+    }
+
+    /// Keeps the lists current for as long as the app runs: loads them all whenever the events stream (re)connects,
+    /// and after each burst of events loads again the lists the burst spoke of. A stream that breaks is opened again a
+    /// second later.
     pub fn watch(&self) {
         let live = self.clone();
         std::thread::spawn(move || {
             loop {
-                match live.client.stream(CONTAINER_EVENTS) {
+                match live.client.stream("/events") {
                     Ok(stream) => {
-                        live.load();
+                        live.load_all();
                         let mut lines = BufReader::new(stream.body);
                         let mut line = String::new();
+                        let mut kinds = BTreeSet::new();
                         while matches!(lines.read_line(&mut line), Ok(n) if n > 0) {
+                            kinds.extend(kind_of(&line));
                             line.clear();
                             while lines.buffer().contains(&b'\n') {
                                 let _ = lines.read_line(&mut line);
+                                kinds.extend(kind_of(&line));
                                 line.clear();
                             }
-                            live.load();
+                            for kind in std::mem::take(&mut kinds) {
+                                live.load_kind(&kind);
+                            }
                         }
                     }
                     Err(e) => {
@@ -149,4 +185,94 @@ impl Live {
             live.load();
         });
     }
+    /// Pulls `reference`, telling the pull dialog the server's words as they come.
+    pub fn pull(&self, reference: String) {
+        let live = self.clone();
+        std::thread::spawn(move || {
+            let failure = live.pull_now(&reference).err().map(|e| format!("{e:#}"));
+            live.handle.update(move |s, _| s.pulled(&reference, failure));
+            live.load_kind("image");
+        });
+    }
+
+    fn pull_now(&self, reference: &str) -> anyhow::Result<()> {
+        let stream = self.client.post_stream(&format!("/images/create?fromImage={}", encode(reference)))?;
+        for line in BufReader::new(stream.body).lines() {
+            let Ok(event) = serde_json::from_str::<Value>(&line?) else { continue };
+            if let Some(error) = event.get("error").and_then(Value::as_str) {
+                anyhow::bail!("{error}");
+            }
+            if let Some(status) = event.get("status").and_then(Value::as_str) {
+                let status = status.to_string();
+                self.handle.update(move |s, _| {
+                    if let Some(form) = &mut s.pull {
+                        form.progress = Some(status);
+                    }
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// Makes volume or network `name` (the server names it when `name` is empty).
+    pub fn create(&self, place: Place, name: String, internal: bool) {
+        let live = self.clone();
+        std::thread::spawn(move || {
+            let (path, body, kind) = match place {
+                Place::Networks => ("/networks/create", json!({ "Name": name, "Internal": internal }), "network"),
+                _ => ("/volumes/create", json!({ "Name": name }), "volume"),
+            };
+            let answer = live.client.post_json(path, &body);
+            let made = match &answer {
+                Ok(value) if kind == "volume" => value.get("Name").and_then(Value::as_str).unwrap_or(&name).to_string(),
+                _ => name.clone(),
+            };
+            let failure = answer.err().map(|e| format!("{e:#}"));
+            live.handle.update(move |s, _| s.made(place, made, failure));
+            live.load_kind(kind);
+        });
+    }
+
+    /// Removes an image, volume or network: `what` is the route (`images`, `volumes`, `networks`), `id` its id or name.
+    pub fn remove(&self, what: &'static str, id: String) {
+        let live = self.clone();
+        std::thread::spawn(move || {
+            let done = live.client.delete(&format!("/{what}/{}", encode(&id)));
+            let key = format!("{}/{id}", what.trim_end_matches('s'));
+            live.handle.update(move |s, _| {
+                s.working.remove(&key);
+                if let Err(e) = done {
+                    s.notice = Some(format!("{e:#}"));
+                }
+            });
+            live.load_kind(what.trim_end_matches('s'));
+        });
+    }
+
+    /// Makes a container as `request` asks and starts it.
+    pub fn run(&self, request: Request) {
+        let live = self.clone();
+        std::thread::spawn(move || {
+            let path = match &request.name {
+                Some(name) => format!("/containers/create?name={}", encode(name)),
+                None => "/containers/create".to_string(),
+            };
+            let (created, failure) = match live.client.post_json(&path, &request.body) {
+                Err(e) => (None, Some(format!("{e:#}"))),
+                Ok(answer) => {
+                    let id = answer.get("Id").and_then(Value::as_str).unwrap_or("").to_string();
+                    let started = live.client.post(&format!("/containers/{id}/start"));
+                    (Some(id), started.err().map(|e| format!("It was made but did not start: {e:#}")))
+                }
+            };
+            live.load();
+            live.handle.update(move |s, _| s.ran(created, failure));
+        });
+    }
+}
+
+/// The kind of thing one event line speaks of (`container`, `image`, ...), if it says.
+fn kind_of(line: &str) -> Option<String> {
+    let event: Value = serde_json::from_str(line).ok()?;
+    event.get("Type").and_then(Value::as_str).map(str::to_owned)
 }

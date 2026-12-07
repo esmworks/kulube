@@ -1,12 +1,32 @@
-//! What the app looks like in each of its states, drawn headless from made-up containers: no server is reached.
+//! What the app looks like in each of its states, drawn headless from made-up containers, images, volumes and
+//! networks: no server is reached.
 
 use crate::client::Kind;
 use crate::model::{Container, Port};
+use crate::places::{Confirm, NewForm, Place, PullForm};
+use crate::resources::{Image, Network, Volume, now};
+use crate::run::RunForm;
 use crate::{App, Engine};
+use rune::TextEdit;
 
 pub type Scene = (&'static str, fn(&mut App));
 
-pub const ALL: &[Scene] = &[("list", list), ("remove", remove), ("empty", empty), ("down", down)];
+pub const ALL: &[Scene] = &[
+    ("list", list),
+    ("remove", remove),
+    ("empty", empty),
+    ("down", down),
+    ("images", images),
+    ("image-unused", image_unused),
+    ("pull", pull),
+    ("pull-failed", pull_failed),
+    ("run", run),
+    ("run-refused", run_refused),
+    ("volumes", volumes),
+    ("volume-remove", volume_remove),
+    ("networks", networks),
+    ("new-network", new_network),
+];
 
 fn made_up(name: &str, project: Option<&str>, service: Option<&str>, running: bool, ports: &[(u16, u16)]) -> Container {
     Container {
@@ -19,6 +39,9 @@ fn made_up(name: &str, project: Option<&str>, service: Option<&str>, running: bo
         service: service.map(str::to_owned),
         ports: ports.iter().map(|&(host, container)| Port { host, container }).collect(),
         created: 0,
+        image_id: String::new(),
+        volumes: Vec::new(),
+        networks: Vec::new(),
     }
 }
 
@@ -29,6 +52,54 @@ pub fn list(s: &mut App) {
         made_up("shop-db-1", Some("shop"), Some("db"), true, &[]),
         made_up("scratch", None, None, false, &[]),
     ];
+    s.containers[0].image_id = "sha256:nginx".into();
+    s.containers[0].networks = vec!["shop_default".into()];
+    s.containers[1].image_id = "sha256:postgres".into();
+    s.containers[1].volumes = vec!["shop_data".into()];
+    s.containers[1].networks = vec!["shop_default".into()];
+    s.containers[2].networks = vec!["bridge".into()];
+    let made = now();
+    s.images = vec![
+        Image {
+            id: "sha256:alpine".into(),
+            tags: vec!["alpine:3.20".into()],
+            size: 8_830_000,
+            created: made - 3 * 86400,
+        },
+        Image {
+            id: "sha256:nginx".into(),
+            tags: vec!["nginx:1.27".into()],
+            size: 192_400_000,
+            created: made - 9 * 86400,
+        },
+        Image {
+            id: "sha256:postgres".into(),
+            tags: vec!["postgres:17".into()],
+            size: 438_000_000,
+            created: made - 20 * 86400,
+        },
+    ];
+    s.volumes = vec![
+        Volume { name: "cache".into(), created: "2026-12-06T09:12:40Z".into(), project: None },
+        Volume { name: "shop_data".into(), created: "2026-12-07T10:40:58Z".into(), project: Some("shop".into()) },
+    ];
+    let network = |name: &str, internal: bool, project: Option<&str>| Network {
+        id: format!("{:0<64}", name.replace('_', "")),
+        name: name.into(),
+        driver: "bridge".into(),
+        internal,
+        project: project.map(str::to_owned),
+    };
+    s.networks = vec![
+        network("bridge", false, None),
+        network("host", false, None),
+        network("none", false, None),
+        network("shop_default", false, Some("shop")),
+        network("sandbox", true, None),
+    ];
+    s.chosen_image = Some("sha256:nginx".into());
+    s.chosen_volume = Some("shop_data".into());
+    s.chosen_network = Some("shop_default".into());
     s.selected = Some(s.containers[0].id.clone());
     s.logs.begin(s.selected.clone());
     for line in [
@@ -44,7 +115,76 @@ pub fn list(s: &mut App) {
 
 fn remove(s: &mut App) {
     list(s);
-    s.confirm_remove = s.selected.clone();
+    s.confirm = s.selected.clone().map(Confirm::Container);
+}
+
+fn images(s: &mut App) {
+    list(s);
+    s.place = Place::Images;
+}
+
+fn image_unused(s: &mut App) {
+    images(s);
+    s.chosen_image = Some("sha256:alpine".into());
+}
+
+fn pull(s: &mut App) {
+    images(s);
+    s.pull = Some(PullForm {
+        reference: TextEdit::new("redis:7"),
+        progress: Some("Pulling from redis".into()),
+        error: None,
+        pulling: true,
+    });
+}
+
+fn pull_failed(s: &mut App) {
+    images(s);
+    s.pull = Some(PullForm {
+        reference: TextEdit::new("redis:77"),
+        progress: None,
+        error: Some("manifest for redis:77 not found: manifest unknown".into()),
+        pulling: false,
+    });
+}
+
+fn run(s: &mut App) {
+    images(s);
+    let mut form = RunForm::new("nginx:1.27");
+    form.name = TextEdit::new("web");
+    form.ports = TextEdit::new("8080:80");
+    form.env = TextEdit::new("NGINX_PORT=80");
+    form.network = Some("shop_default".into());
+    s.run_form = Some(form);
+}
+
+fn run_refused(s: &mut App) {
+    run(s);
+    if let Some(form) = &mut s.run_form {
+        form.volumes = TextEdit::new("/Users/me/site:/usr/share/nginx/html");
+        form.error = form.request().err();
+    }
+}
+
+fn volumes(s: &mut App) {
+    list(s);
+    s.place = Place::Volumes;
+}
+
+fn volume_remove(s: &mut App) {
+    volumes(s);
+    s.chosen_volume = Some("cache".into());
+    s.confirm = Some(Confirm::Volume("cache".into()));
+}
+
+fn networks(s: &mut App) {
+    list(s);
+    s.place = Place::Networks;
+}
+
+fn new_network(s: &mut App) {
+    networks(s);
+    s.new_network = Some(NewForm { name: TextEdit::new("sandbox-2"), internal: true, ..NewForm::default() });
 }
 
 fn empty(s: &mut App) {

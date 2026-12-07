@@ -67,7 +67,7 @@ impl Client {
     }
 
     pub fn get(&self, path: &str) -> Result<Value> {
-        let (head, body) = self.request("GET", path)?;
+        let (head, body) = self.request("GET", path, None)?;
         let text = read_body(head.length, head.chunked, body)?;
         if head.status >= 300 {
             bail!(refusal(head.status, &text));
@@ -80,16 +80,34 @@ impl Client {
     }
 
     pub fn post(&self, path: &str) -> Result<()> {
-        self.send("POST", path)
+        self.send("POST", path, None).map(drop)
+    }
+
+    /// Posts a JSON body and reads the JSON answer (`null` when there is none), as the create routes answer.
+    pub fn post_json(&self, path: &str, body: &Value) -> Result<Value> {
+        let text = self.send("POST", path, Some(&serde_json::to_vec(body)?))?;
+        if text.iter().all(u8::is_ascii_whitespace) {
+            return Ok(Value::Null);
+        }
+        serde_json::from_slice(&text).context("the server's answer is not JSON")
     }
 
     pub fn delete(&self, path: &str) -> Result<()> {
-        self.send("DELETE", path)
+        self.send("DELETE", path, None).map(drop)
     }
 
     /// Asks for an answer that keeps coming, as followed logs and events do.
     pub fn stream(&self, path: &str) -> Result<Stream> {
-        let (head, body) = self.request("GET", path)?;
+        self.stream_with("GET", path)
+    }
+
+    /// Posts and reads the answer as it comes, as a pull tells its progress.
+    pub fn post_stream(&self, path: &str) -> Result<Stream> {
+        self.stream_with("POST", path)
+    }
+
+    fn stream_with(&self, method: &str, path: &str) -> Result<Stream> {
+        let (head, body) = self.request(method, path, None)?;
         if head.status >= 300 {
             let text = read_body(head.length, head.chunked, body)?;
             bail!(refusal(head.status, &text));
@@ -107,21 +125,28 @@ impl Client {
         Ok(Stream { body, multiplexed, closer })
     }
 
-    fn send(&self, method: &str, path: &str) -> Result<()> {
-        let (head, body) = self.request(method, path)?;
-        let text = read_body(head.length, head.chunked, body)?;
+    fn send(&self, method: &str, path: &str, body: Option<&[u8]>) -> Result<Vec<u8>> {
+        let (head, reader) = self.request(method, path, body)?;
+        let text = read_body(head.length, head.chunked, reader)?;
         if head.status >= 300 && head.status != 304 {
             bail!(refusal(head.status, &text));
         }
-        Ok(())
+        Ok(text)
     }
 
     #[cfg(unix)]
-    fn request(&self, method: &str, path: &str) -> Result<(Head, BufReader<UnixStream>)> {
+    fn request(&self, method: &str, path: &str, body: Option<&[u8]>) -> Result<(Head, BufReader<UnixStream>)> {
         let mut stream = UnixStream::connect(&self.socket)
             .with_context(|| format!("no server answers on {}", self.socket.display()))?;
-        let length = if method == "GET" { "" } else { "Content-Length: 0\r\n" };
+        let length = match body {
+            Some(body) => format!("Content-Type: application/json\r\nContent-Length: {}\r\n", body.len()),
+            None if method == "GET" => String::new(),
+            None => "Content-Length: 0\r\n".into(),
+        };
         write!(stream, "{method} {path} HTTP/1.1\r\nHost: kulube\r\nConnection: close\r\n{length}\r\n")?;
+        if let Some(body) = body {
+            stream.write_all(body)?;
+        }
         stream.flush()?;
         let mut reader = BufReader::new(stream);
         let head = read_head(&mut reader)?;
@@ -129,9 +154,22 @@ impl Client {
     }
 
     #[cfg(not(unix))]
-    fn request(&self, _: &str, _: &str) -> Result<(Head, BufReader<std::io::Empty>)> {
+    fn request(&self, _: &str, _: &str, _: Option<&[u8]>) -> Result<(Head, BufReader<std::io::Empty>)> {
         bail!("the desktop app reaches kulube only through a unix socket yet")
     }
+}
+
+/// A value made safe for a URL's path or query: every byte but letters, digits and `-._~` as `%XX`.
+pub fn encode(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+            out.push(byte as char);
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
 }
 
 /// What the server said when it refused: docker's `{"message": ...}`, or the status.
@@ -285,6 +323,12 @@ mod tests {
             pieces.extend(demux.push(&wire[cut..]));
             assert_eq!(pieces, vec![(Kind::Out, b"out".to_vec()), (Kind::Err, b"err\n".to_vec())], "cut at {cut}");
         }
+    }
+
+    #[test]
+    fn values_are_encoded_for_a_url() {
+        assert_eq!(encode("ghcr.io/me/app:1.0"), "ghcr.io%2Fme%2Fapp%3A1.0");
+        assert_eq!(encode("a b&c"), "a%20b%26c");
     }
 
     #[test]
