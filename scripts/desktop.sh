@@ -52,7 +52,8 @@ cp "$theme/assets/fonts/Inter-LICENSE.txt" "$theme/assets/fonts/IBMPlexMono-LICE
 cp "$theme/../../THIRD_PARTY_NOTICES.md" "$app/Contents/Resources/licenses/rune-THIRD_PARTY_NOTICES.md"
 chmod 755 "$app/Contents/MacOS/kulube-desktop" "$app/Contents/MacOS/kulube" "$app/Contents/Resources/kulube-agent"
 
-# The machines' runtime network switch (VZVirtualMachine.networkDevices) is macOS 13's.
+# The newest Virtualization calls the engine makes (VZVirtualMachine.networkDevices, VZGenericPlatformConfiguration)
+# are macOS 12's, as the SDK's headers say.
 cat > "$app/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -81,7 +82,7 @@ cat > "$app/Contents/Info.plist" <<EOF
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.developer-tools</string>
 	<key>LSMinimumSystemVersion</key>
-	<string>13.0</string>
+	<string>12.0</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 </dict>
