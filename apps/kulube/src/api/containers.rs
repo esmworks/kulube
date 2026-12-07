@@ -218,6 +218,7 @@ fn summary(config: &Config) -> Value {
         "HostConfig": { "NetworkMode": config.networks.keys().next().cloned().unwrap_or_else(|| "none".into()) },
         "NetworkSettings": { "Networks": networks_json(config) },
         "Mounts": mounts(config),
+        "Internet": { "Switch": !config.offline, "Reaches": machines::online(config) },
     })
 }
 

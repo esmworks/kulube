@@ -4,7 +4,7 @@
 use super::After;
 use super::http::{Connection, Request};
 use crate::machines::{self, Config, Control};
-use crate::{disk, engine, times};
+use crate::{disk, engine};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -48,7 +48,7 @@ fn all(config: &Config) -> Result<Vec<Record>> {
 }
 
 fn json_of(record: &Record) -> Value {
-    json!({ "Name": record.name, "Created": times::rfc3339(record.created) })
+    json!({ "Name": record.name, "Created": record.created })
 }
 
 pub fn list(c: &mut Connection, id: &str) -> Result<After> {
