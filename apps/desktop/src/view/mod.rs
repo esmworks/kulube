@@ -15,6 +15,7 @@ use rune::{Align, Cx, El, Tx, col, el, row, text};
 use rune_kit::shell::{PaneMotion, Sidebar, SidebarRow, SidebarToggle, SplitView, Toolbar};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
 use rune_theme_opencode::icons as oc;
+use std::path::Path;
 
 pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     let k = rune_theme_opencode::kit(cx.system_dark());
@@ -154,6 +155,42 @@ fn pane(s: &App, k: &Kit, key: &str) -> El {
         Some(notice) => pane.child(notice_line(notice, k)),
         None => pane,
     }
+}
+
+/// The line that points docker's command line at kulube's server, with the home folder written as `$HOME`: shorter,
+/// and still the same folder inside the double quotes.
+fn docker_host_line(socket: &Path) -> String {
+    let path = socket.display().to_string();
+    let home = std::env::var("HOME").ok().filter(|h| h.len() > 1);
+    let path = match home.as_deref().and_then(|h| path.strip_prefix(h)).filter(|rest| rest.starts_with('/')) {
+        Some(rest) => format!("$HOME{rest}"),
+        None => path,
+    };
+    format!("export DOCKER_HOST=\"unix://{path}\"")
+}
+
+/// Commands to type in a terminal, one to a line, wrapped where they are long, with a button that copies them all.
+fn command(k: &Kit, key: &str, lines: &[String]) -> El {
+    let copied = lines.join("\n");
+    let shown = lines.iter().fold(col().grow(1.0).shrink().min_w(0.0).gap(4.0), |shown, line| {
+        shown.child(text(line.clone()).font(k.ty.mono).color(k.c.text_base).selectable(true).wrap().w_full())
+    });
+    row()
+        .key(key.to_owned())
+        .w_full()
+        .gap(12.0)
+        .padding(12.0)
+        .radius(k.radius.md)
+        .fill(k.c.layer_01)
+        .center_y()
+        .child(shown)
+        .child(
+            Button::new("Copy")
+                .variant(ButtonVariant::Neutral)
+                .on_press_tx(move |_: &mut App, tx| tx.copy(copied.clone()))
+                .build(k)
+                .key(format!("{key}-copy")),
+        )
 }
 
 fn message(k: &Kit, title: &str, words: &str) -> El {

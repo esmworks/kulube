@@ -1,7 +1,7 @@
 //! The settings place: the server the app talks to, the line and the context that point docker's command line at it,
 //! and the size new containers get.
 
-use super::pane;
+use super::{command, docker_host_line, pane};
 use crate::App;
 use crate::settings::{Said, SizeForm};
 use rune::{El, TextEdit, col, row, text};
@@ -54,21 +54,6 @@ fn server(s: &App, k: &Kit) -> El {
 }
 
 fn docker(s: &App, k: &Kit) -> El {
-    let line = format!("export DOCKER_HOST=\"unix://{}\"", s.socket.display());
-    let copied = line.clone();
-    let code = row()
-        .key("docker-host")
-        .grow(1.0)
-        .shrink()
-        .padding(10.0)
-        .radius(k.radius.md)
-        .fill(k.c.layer_01)
-        .child(text(line).font(k.ty.mono).color(k.c.text_base).selectable(true).wrap().grow(1.0).shrink());
-    let copy = Button::new("Copy")
-        .variant(ButtonVariant::Neutral)
-        .on_press_tx(move |_: &mut App, tx| tx.copy(copied.clone()))
-        .build(k)
-        .key("docker-host-copy");
     let label = if s.settings.making_context { "Making the context…" } else { "Make a docker context" };
     let mut make = Button::new(label).variant(ButtonVariant::Neutral).disabled(s.settings.making_context);
     if !s.settings.making_context {
@@ -81,7 +66,7 @@ fn docker(s: &App, k: &Kit) -> El {
         "docker, compose and other tools reach kulube with this line in a terminal, or through a docker context of \
          its own. The context is made only when asked for, and docker keeps using its current one.",
     )
-    .child(row().w_full().gap(8.0).center_y().child(code).child(copy))
+    .child(command(k, "docker-host", &[docker_host_line(&s.socket)]))
     .child(row().gap(8.0).child(make.build(k).key("make-context")));
     if let Some(words) = said(k, "context-said", s.settings.context.as_ref()) {
         part = part.child(words);

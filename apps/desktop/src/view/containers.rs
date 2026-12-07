@@ -4,7 +4,7 @@
 use super::details::details;
 use super::snapshots::snapshots;
 use super::terminal::terminal;
-use super::{fact, message, pane, tool};
+use super::{command, docker_host_line, fact, message, pane, tool};
 use crate::client::Kind;
 use crate::live::Action;
 use crate::model::{Container, groups};
@@ -219,18 +219,11 @@ fn log(s: &App, k: &Kit) -> El {
 }
 
 fn no_containers(s: &App, k: &Kit) -> El {
-    let host = format!("DOCKER_HOST=\"unix://{}\"", s.socket.display());
+    let lines = [docker_host_line(&s.socket), "docker run -d nginx".to_string()];
     message(
         k,
         "No containers yet",
         "Run one from an image in Images, or with docker's command line or compose, pointed at kulube's server:",
     )
-    .child(
-        row()
-            .mt(10.0)
-            .padding(10.0)
-            .radius(k.radius.md)
-            .fill(k.c.layer_01)
-            .child(text(format!("{host} docker run -d nginx")).font(k.ty.mono).color(k.c.text_base).selectable(true)),
-    )
+    .child(row().mt(10.0).w_full().max_w(720.0).child(command(k, "empty-command", &lines)))
 }
