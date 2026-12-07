@@ -12,6 +12,7 @@ mod resources;
 mod run;
 mod scenes;
 mod server;
+mod settings;
 mod terminal;
 mod tray;
 mod view;
@@ -32,6 +33,7 @@ pub enum Tab {
     Logs,
     Terminal,
     Snapshots,
+    Settings,
 }
 
 /// Whether the app reaches the server.
@@ -76,6 +78,8 @@ pub struct App {
     pub terminal: terminal::Terminal,
     pub watch: machine::Watch,
     pub snapshots: machine::Snapshots,
+    pub settings: settings::Settings,
+    pub details: settings::Details,
     /// The chosen container as it last was, once it is gone by itself (removed when it stopped): its pane stays, with
     /// its log, until another is chosen.
     pub departed: Option<Container>,
@@ -119,6 +123,8 @@ impl App {
             terminal: terminal::Terminal::default(),
             watch: machine::Watch::default(),
             snapshots: machine::Snapshots::default(),
+            settings: settings::Settings::default(),
+            details: settings::Details::default(),
             departed: None,
             sidebar: PaneState::new(280.0).range(200.0, 480.0),
             live: None,
@@ -160,6 +166,7 @@ impl App {
         self.want_terminal();
         self.want_usage();
         self.want_snapshots();
+        self.want_details();
         if let Some(tray) = &self.tray {
             tray::show_running(tray, self.containers.iter().filter(|c| c.running()).count());
         }
@@ -178,6 +185,7 @@ impl App {
             self.want_terminal();
             self.want_usage();
             self.want_snapshots();
+            self.want_details();
         }
     }
 
@@ -246,6 +254,7 @@ fn connect(handle: rune::AppHandle<App>, may_start: bool) {
                 let live = live.clone();
                 move |s, _| s.live = Some(live)
             });
+            live.load_settings();
             live.watch();
         }
         Err(e) => {
@@ -311,15 +320,28 @@ mod tests {
     }
 
     #[test]
-    fn the_first_container_is_chosen_and_a_gone_one_is_let_go() {
+    fn the_first_container_is_chosen_and_a_gone_one_that_said_nothing_is_let_go() {
         let mut app = App::new();
         scenes::list(&mut app);
         let list = app.containers.clone();
         app.selected = None;
         app.set_containers(list.clone());
         assert_eq!(app.selected.as_deref(), Some(list[0].id.as_str()));
+        app.logs.begin(Some(list[0].id.clone()));
         app.set_containers(list[1..].to_vec());
         assert_eq!(app.selected.as_deref(), Some(list[1].id.as_str()));
         assert_eq!(app.logs.of.as_deref(), Some(list[1].id.as_str()));
+    }
+
+    #[test]
+    fn a_gone_container_that_said_something_stays_on_screen() {
+        let mut app = App::new();
+        scenes::list(&mut app);
+        let list = app.containers.clone();
+        app.select(list[0].id.clone());
+        app.logs.push(client::Kind::Out, b"done\n");
+        app.set_containers(list[1..].to_vec());
+        assert_eq!(app.selected.as_deref(), Some(list[0].id.as_str()));
+        assert_eq!(app.departed.as_ref().map(|c| c.id.as_str()), Some(list[0].id.as_str()));
     }
 }

@@ -1,6 +1,7 @@
 //! The containers place: the list grouped by compose project, and the chosen container's state, ports, controls and
-//! followed log or shell.
+//! followed log, shell, snapshots or settings.
 
+use super::details::details;
 use super::snapshots::snapshots;
 use super::terminal::terminal;
 use super::{fact, message, pane, tool};
@@ -120,9 +121,9 @@ fn container(s: &App, c: &Container, k: &Kit) -> El {
     if let Some(internet) = internet(s, c, k) {
         facts = facts.child(internet);
     }
-    const TABS: [Tab; 3] = [Tab::Logs, Tab::Terminal, Tab::Snapshots];
+    const TABS: [Tab; 4] = [Tab::Logs, Tab::Terminal, Tab::Snapshots, Tab::Settings];
     let current = TABS.iter().position(|t| *t == s.tab);
-    let tabs = SegmentedControl::new(&["Logs", "Terminal", "Snapshots"], current)
+    let tabs = SegmentedControl::new(&["Logs", "Terminal", "Snapshots", "Settings"], current)
         .label("Show")
         .as_tabs()
         .fit()
@@ -139,6 +140,7 @@ fn container(s: &App, c: &Container, k: &Kit) -> El {
         Tab::Logs => log(s, k),
         Tab::Terminal => terminal(s, k, c.running()),
         Tab::Snapshots => snapshots(s, c, k),
+        Tab::Settings => details(s, c, k),
     };
     pane(s, k, "container").child(facts).child(tabs).child(body)
 }

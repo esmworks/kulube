@@ -1,8 +1,10 @@
 //! The window: the places (containers, images, volumes, networks) at the top of the sidebar, the chosen place's list
-//! below them, and the chosen thing in the main pane, with its controls in the toolbar.
+//! below them, the settings at its foot, and the chosen thing in the main pane, with its controls in the toolbar.
 
 mod containers;
+mod details;
 mod dialogs;
+mod settings;
 mod snapshots;
 mod terminal;
 mod things;
@@ -28,6 +30,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
             Place::Images => things::images(s, k),
             Place::Volumes => things::volumes(s, k),
             Place::Networks => things::networks(s, k),
+            Place::Settings => settings::page(s, k),
         },
     };
     dialogs::all(s, k, &mut layer);
@@ -38,12 +41,13 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         Place::Images => things::image_rows(s, k),
         Place::Volumes => things::volume_rows(s, k),
         Place::Networks => things::network_rows(s, k),
+        Place::Settings => Vec::new(),
     };
     for section in sections {
         bar = bar.section(section);
     }
     let body = SplitView::new(main)
-        .sidebar(&s.sidebar, |s: &mut App| &mut s.sidebar, bar.footer(engine_line(s, k)).build(k))
+        .sidebar(&s.sidebar, |s: &mut App| &mut s.sidebar, bar.footer(foot(s, k)).build(k))
         .toolbar(toolbar)
         .titlebar_inset(cx.titlebar_inset())
         .frame_inset(8.0)
@@ -64,6 +68,7 @@ fn places(s: &App, k: &Kit) -> El {
             Place::Images => (&oc::ARCHIVE, s.images.len()),
             Place::Volumes => (&oc::SERVER, s.volumes.len()),
             Place::Networks => (&oc::SHARE, s.networks.len()),
+            Place::Settings => (&oc::SETTINGS_GEAR, 0),
         };
         SidebarRow::new(place.title())
             .icon(icon)
@@ -74,6 +79,17 @@ fn places(s: &App, k: &Kit) -> El {
             .key(format!("nav/{}", place.key()))
     });
     col().w_full().gap(2.0).children(rows)
+}
+
+/// The sidebar's foot: the way to the settings, then whether the server answers.
+fn foot(s: &App, k: &Kit) -> El {
+    let settings = SidebarRow::new(Place::Settings.title())
+        .icon(&oc::SETTINGS_GEAR)
+        .selected(s.place == Place::Settings)
+        .on_select(|s: &mut App, _| s.open_settings())
+        .build(k)
+        .key("nav/settings");
+    col().w_full().gap(4.0).child(settings).child(engine_line(s, k))
 }
 
 /// The sidebar's last line: whether the server answers, and how many containers run.

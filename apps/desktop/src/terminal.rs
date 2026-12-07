@@ -146,11 +146,12 @@ impl Terminal {
 }
 
 impl crate::App {
-    /// Shows the chosen container's shell (opening it when there is none yet), its log or its snapshots.
+    /// Shows the chosen container's shell (opening it when there is none yet), its log, its snapshots or its settings.
     pub fn show(&mut self, tab: crate::Tab) {
         self.tab = tab;
         self.want_terminal();
         self.want_snapshots();
+        self.want_details();
     }
 
     /// Opens a shell in the chosen container when its pane shows the terminal, the container runs and the pane has a

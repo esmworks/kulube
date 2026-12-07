@@ -273,6 +273,8 @@ fn run(s: &App, form: &RunForm, k: &Kit, layer: &mut Vec<El>) {
         })
         .build(k)
         .key("run-untrusted");
+    let usual_memory =
+        s.settings.defaults.map_or_else(|| "kulube's default".to_string(), |(mb, _)| format!("Default, {mb}"));
     let body = col()
         .w_full()
         .gap(12.0)
@@ -284,7 +286,7 @@ fn run(s: &App, form: &RunForm, k: &Kit, layer: &mut Vec<El>) {
                 .w_full()
                 .gap(12.0)
                 .child(line("Name", "name", &form.name, "Left empty, kulube names it", edit!(name)).grow(1.0))
-                .child(line("Memory, MB", "memory", &form.memory, "kulube's default", edit!(memory)).w(160.0)),
+                .child(line("Memory, MB", "memory", &form.memory, &usual_memory, edit!(memory)).w(160.0)),
         )
         .child(line("Command", "command", &form.command, "The image's own", edit!(command)))
         .child(

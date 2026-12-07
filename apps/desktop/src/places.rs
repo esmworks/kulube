@@ -6,13 +6,14 @@ use crate::resources::{Image, Network, Volume};
 use crate::run::RunForm;
 use rune::TextEdit;
 
-/// Where the window is.
+/// Where the window is. Settings is reached from the sidebar's foot, not with the four places at its top.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
     Containers,
     Images,
     Volumes,
     Networks,
+    Settings,
 }
 
 impl Place {
@@ -24,6 +25,7 @@ impl Place {
             Place::Images => "Images",
             Place::Volumes => "Volumes",
             Place::Networks => "Networks",
+            Place::Settings => "Settings",
         }
     }
 
@@ -33,6 +35,7 @@ impl Place {
             Place::Images => "images",
             Place::Volumes => "volumes",
             Place::Networks => "networks",
+            Place::Settings => "settings",
         }
     }
 }

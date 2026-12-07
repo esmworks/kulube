@@ -62,7 +62,7 @@ impl Live {
     }
 
     /// Loads the list of one kind of thing the events stream speaks of: `container`, `image`, `volume` or `network`.
-    fn load_kind(&self, kind: &str) {
+    pub fn load_kind(&self, kind: &str) {
         let path = match kind {
             "container" => return self.load(),
             "image" => "/images/json",
