@@ -10,7 +10,6 @@ use crate::{engine, output};
 use anyhow::{Context, Result};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
-use std::io::Read;
 use std::time::Duration;
 
 const LOOK_EVERY: Duration = Duration::from_millis(250);
@@ -123,19 +122,6 @@ fn passes(event: &Event, filters: &BTreeMap<String, Vec<String>>) -> bool {
         && labels_pass(&config.labels, filters.get("label"))
 }
 
-/// Whether the client has hung up, waiting up to `LOOK_EVERY` to find out; this wait paces the stream.
-fn hung_up(c: &mut Connection) -> bool {
-    let stream = c.reader.get_ref();
-    if stream.set_read_timeout(Some(LOOK_EVERY)).is_err() {
-        std::thread::sleep(LOOK_EVERY);
-        return false;
-    }
-    let mut byte = [0u8; 1];
-    let gone = matches!(c.reader.read(&mut byte), Ok(0));
-    let _ = c.reader.get_ref().set_read_timeout(None);
-    gone
-}
-
 pub fn stream(c: &mut Connection, r: &Request) -> Result<After> {
     let filters = filters(r)?;
     let now = output::now_ns();
@@ -153,7 +139,7 @@ pub fn stream(c: &mut Connection, r: &Request) -> Result<After> {
         }
     }
     loop {
-        if until_ns.is_some_and(|until| until <= output::now_ns().max(now)) || hung_up(c) {
+        if until_ns.is_some_and(|until| until <= output::now_ns().max(now)) || c.hung_up(LOOK_EVERY) {
             break;
         }
         let after = look()?;

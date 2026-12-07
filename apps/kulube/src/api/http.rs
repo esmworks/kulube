@@ -6,6 +6,7 @@ use anyhow::{Context, Result, bail};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
+use std::time::Duration;
 
 use crate::local::UnixStream;
 
@@ -158,6 +159,19 @@ impl Connection {
     /// Docker's error body: `{"message": ...}`.
     pub fn error(&mut self, status: u16, message: &str) -> Result<()> {
         self.json_answer(status, &serde_json::json!({ "message": message }))
+    }
+
+    /// Whether the client has hung up, waiting up to `wait` to find out. A streamed answer with nothing to send paces
+    /// itself with this wait, and stops when no one reads it any more instead of waiting for something to write.
+    pub fn hung_up(&mut self, wait: Duration) -> bool {
+        if self.reader.get_ref().set_read_timeout(Some(wait)).is_err() {
+            std::thread::sleep(wait);
+            return false;
+        }
+        let mut byte = [0u8; 1];
+        let gone = matches!(self.reader.read(&mut byte), Ok(0));
+        let _ = self.reader.get_ref().set_read_timeout(None);
+        gone
     }
 
     /// Starts an answer whose body comes in chunks, written with `chunk` and ended with `end`.

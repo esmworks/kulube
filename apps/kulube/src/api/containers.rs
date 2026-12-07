@@ -617,7 +617,9 @@ pub fn logs(c: &mut Connection, r: &Request, id: &str) -> Result<After> {
             if !running {
                 break;
             }
-            std::thread::sleep(Duration::from_millis(100));
+            if c.hung_up(Duration::from_millis(100)) {
+                return Ok(After::Close);
+            }
         }
     }
     c.end()?;
