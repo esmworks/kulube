@@ -77,6 +77,13 @@ pub fn blank_volume() -> Result<PathBuf> {
     Ok(path)
 }
 
+/// The memory of the machine that formats a disk from an archive of `archive_bytes`. The kernel unpacks the archive
+/// into a file system that may fill only half the memory, while the archive itself still takes its room, so a large
+/// image (a toolchain's, say) needs more than the usual gigabyte. Only the pages the guest touches are taken.
+fn format_memory_mb(archive_bytes: u64) -> u64 {
+    1024 + 3 * archive_bytes.div_ceil(1 << 20)
+}
+
 /// Writes an ext4 file system onto a new empty disk at `path`, holding `contents` when given.
 fn format_disk(path: &std::path::Path, contents: Option<&Tree>) -> Result<()> {
     let mut archive = initramfs::start_with_agent(&std::fs::read(paths::agent()?)?);
@@ -99,7 +106,9 @@ fn format_disk(path: &std::path::Path, contents: Option<&Tree>) -> Result<()> {
     };
     let scratch = tempfile_dir()?;
     let initrd = scratch.join("initrd.cpio");
-    std::fs::write(&initrd, archive.finish())?;
+    let archive = archive.finish();
+    let memory_mb = format_memory_mb(archive.len() as u64);
+    std::fs::write(&initrd, archive)?;
     disk::create(path, DISK_BYTES)?;
 
     let kernel = paths::kernel()?;
@@ -108,7 +117,7 @@ fn format_disk(path: &std::path::Path, contents: Option<&Tree>) -> Result<()> {
         kernel: &kernel,
         initrd: &initrd,
         command_line: &vm::command_line(1, ""),
-        memory_mb: 1024,
+        memory_mb,
         cpus: 2,
         disks: &disks,
         network: false,

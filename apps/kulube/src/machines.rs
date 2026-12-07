@@ -1,13 +1,13 @@
 //! Machines that last, as containers do: each has a folder with its settings and its root disk (a clone of its image's
 //! disk), and while it runs, a background process that holds the virtual machine and answers on a local socket.
 
+use crate::local::UnixStream;
 use crate::paths;
 use anyhow::{Context, Result, bail};
 use kulube_protocol::Exec;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
-use crate::local::UnixStream;
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

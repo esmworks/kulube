@@ -4,8 +4,8 @@
 //! when the machine stops, by a stop or by itself.
 
 use crate::guest::Guest;
-use crate::machines::{self, Config, Control};
 use crate::local::{UnixListener, UnixStream};
+use crate::machines::{self, Config, Control};
 use crate::{base, disk, initramfs, paths, vm};
 use anyhow::{Context, Result, anyhow, bail};
 use kulube_protocol::{Exec, PORT, Request, write_request};

@@ -117,10 +117,8 @@ mod windows_process {
                 .chain(args.iter().map(|a| a.to_string()))
                 .map(|word| quoted(&word))
                 .collect();
-            let apart = EXTENDED_STARTUPINFO_PRESENT
-                | CREATE_NO_WINDOW
-                | CREATE_NEW_PROCESS_GROUP
-                | CREATE_UNICODE_ENVIRONMENT;
+            let apart =
+                EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP | CREATE_UNICODE_ENVIRONMENT;
             let mut last = None;
             // Out of the caller's job when the job lets processes leave it; within it otherwise.
             for flags in [apart | CREATE_BREAKAWAY_FROM_JOB, apart] {
@@ -152,7 +150,10 @@ mod windows_process {
                 }
             }
             unsafe { DeleteProcThreadAttributeList(list) };
-            Err(anyhow!("the machine's process could not be started: {}", last.map(|e| e.message()).unwrap_or_default()))
+            Err(anyhow!(
+                "the machine's process could not be started: {}",
+                last.map(|e| e.message()).unwrap_or_default()
+            ))
         })();
         for handle in handles {
             let _ = unsafe { CloseHandle(handle) };

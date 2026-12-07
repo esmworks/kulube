@@ -2,6 +2,7 @@
 //! machine, and delivers every completion, on the serial queue the machine was made with; this module is the only place
 //! that talks to it, and it does so only from that queue.
 
+use super::Spec;
 use anyhow::{Context, Result, anyhow, bail};
 use block2::RcBlock;
 use dispatch2::{DispatchQueue, DispatchRetained};
@@ -18,7 +19,6 @@ use objc2_virtualization::{
     VZVirtioTraditionalMemoryBalloonDeviceConfiguration, VZVirtualMachine, VZVirtualMachineConfiguration,
     VZVirtualMachineState,
 };
-use super::Spec;
 use std::fs::File;
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::path::Path;

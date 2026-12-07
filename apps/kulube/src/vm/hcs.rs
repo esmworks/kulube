@@ -90,6 +90,11 @@ pub struct Machine {
     _endpoint: Option<Endpoint>,
 }
 
+/// Whether machines are made to run machines of their own, as `KULUBE_NESTED=1` asks.
+fn nested() -> bool {
+    std::env::var_os("KULUBE_NESTED").is_some_and(|v| v == "1")
+}
+
 impl Machine {
     /// Whether the service answers: it is there when the Virtual Machine Platform feature is on.
     pub fn supported() -> bool {
@@ -102,6 +107,8 @@ impl Machine {
             bail!("no kernel at {}", spec.kernel.display());
         }
         grant_machines_access()?;
+        // Hyper-V gives memory in 2 MB pages and refuses a size that is not a whole number of them.
+        let memory_mb = spec.memory_mb.next_multiple_of(2);
         let id = format!("kulube-{}", random_hex(8)?);
         let pipe = format!(r"\\.\pipe\{id}-console");
         // The network service gives each card an address from its own pool, so the address the machine asked for is
@@ -128,7 +135,8 @@ impl Machine {
             } },
         });
         if let Some(endpoint) = &endpoint {
-            devices["NetworkAdapters"] = json!({ endpoint.id(): { "EndpointId": endpoint.id(), "MacAddress": endpoint.mac } });
+            devices["NetworkAdapters"] =
+                json!({ endpoint.id(): { "EndpointId": endpoint.id(), "MacAddress": endpoint.mac } });
         }
         let mut document = json!({
             "Owner": "kulube",
@@ -143,7 +151,7 @@ impl Machine {
                 } },
                 "ComputeTopology": {
                     "Memory": {
-                        "SizeInMB": spec.memory_mb,
+                        "SizeInMB": memory_mb,
                         "AllowOvercommit": true,
                         "EnableDeferredCommit": true,
                         "EnableHotHint": true,
@@ -154,9 +162,21 @@ impl Machine {
                 "Devices": devices,
             },
         });
+        // A machine that runs machines of its own (KULUBE_NESTED=1) gets the processor's virtualization extensions.
+        // Hyper-V gives them only to a machine whose memory is all its own, so such a machine has no overcommit and
+        // no hints.
+        if nested() {
+            let topology = &mut document["VirtualMachine"]["ComputeTopology"];
+            topology["Processor"]["ExposeVirtualizationExtensions"] = json!(true);
+            topology["Memory"] = json!({ "SizeInMB": memory_mb });
+        }
         // The hints let the guest hand the host the pages it frees (Linux reports them once the host offers the cold
         // discard hint); a Windows that does not know them refuses the whole document, and the machine is made without.
         let (system, reports_free_pages) = match create(&id, &document) {
+            // A machine that runs machines keeps the balloon out: Hyper-V's balloon shrinks the memory Linux counts as
+            // its own, and QEMU then cannot reserve the memory of a machine inside. The machines inside give back what
+            // they free by themselves.
+            Ok(system) if nested() => (system, true),
             Ok(system) => (system, true),
             Err(first) => {
                 if let Some(memory) = document["VirtualMachine"]["ComputeTopology"]["Memory"].as_object_mut() {
@@ -164,7 +184,9 @@ impl Machine {
                     memory.remove("EnableColdDiscardHint");
                 }
                 let system = create(&id, &document).map_err(|_| first)?;
-                eprintln!("kulube: this Windows does not take the pages the guest frees by itself; the balloon does it");
+                eprintln!(
+                    "kulube: this Windows does not take the pages the guest frees by itself; the balloon does it"
+                );
                 (system, false)
             }
         };
@@ -173,7 +195,7 @@ impl Machine {
             id,
             pipe,
             runtime_id: Mutex::new(None),
-            memory_bytes: spec.memory_mb * 1024 * 1024,
+            memory_bytes: memory_mb * 1024 * 1024,
             stopped: AtomicBool::new(false),
             reports_free_pages,
             _endpoint: endpoint,
@@ -230,11 +252,9 @@ impl Machine {
             "RequestType": "Update",
             "Settings": bytes >> 20,
         });
-        call(|op| unsafe {
-            HcsModifyComputeSystem(self.system.0, op, &HSTRING::from(request.to_string()), None)
-        })
-        .map(|_| ())
-        .map_err(|e| anyhow!("the machine's memory was not changed: {e}"))
+        call(|op| unsafe { HcsModifyComputeSystem(self.system.0, op, &HSTRING::from(request.to_string()), None) })
+            .map(|_| ())
+            .map_err(|e| anyhow!("the machine's memory was not changed: {e}"))
     }
 
     /// Whether the machine is still on: not stopped by itself (its system powered off) or by an error.
@@ -278,9 +298,8 @@ impl Drop for Machine {
 
 fn create(id: &str, document: &Value) -> Result<System> {
     let op = Operation::new();
-    let system = unsafe {
-        HcsCreateComputeSystem(&HSTRING::from(id), &HSTRING::from(document.to_string()), op.0, None)
-    };
+    let system =
+        unsafe { HcsCreateComputeSystem(&HSTRING::from(id), &HSTRING::from(document.to_string()), op.0, None) };
     let waited = op.wait();
     match (system, waited) {
         (Ok(system), Ok(_)) => Ok(System(system)),
@@ -288,7 +307,7 @@ fn create(id: &str, document: &Value) -> Result<System> {
             unsafe { HcsCloseComputeSystem(system) };
             Err(anyhow!("the machine was not made: {e}"))
         }
-        (Err(e), waited) => Err(anyhow!("the machine was not made: {} {}", e.message(), waited.err().unwrap_or_default())),
+        (Err(e), waited) => Err(anyhow!("the machine was not made: {} {}", told(&e), waited.err().unwrap_or_default())),
     }
 }
 
@@ -322,7 +341,7 @@ fn call(start: impl FnOnce(HCS_OPERATION) -> windows::core::Result<()>) -> std::
     let op = Operation::new();
     if let Err(e) = start(op.0) {
         let waited = op.wait().err().unwrap_or_default();
-        return Err(format!("{} {waited}", e.message()).trim().to_string());
+        return Err(format!("{} {waited}", told(&e)).trim().to_string());
     }
     op.wait()
 }
@@ -333,7 +352,12 @@ fn described(error: &windows::core::Error, document: &str) -> String {
         .ok()
         .and_then(|d| d["ErrorMessage"].as_str().or(d["Error"].as_str()).map(str::to_string))
         .unwrap_or_else(|| document.to_string());
-    format!("{} {detail}", error.message()).trim().to_string()
+    format!("{} {detail}", told(error)).trim().to_string()
+}
+
+/// An error's message with its code: the service leaves the message empty for some of its errors.
+fn told(error: &windows::core::Error) -> String {
+    format!("{} ({:#010x})", error.message().trim(), error.code().0 as u32)
 }
 
 /// Copies the machine's console to this process's error output, which is the machine's log.

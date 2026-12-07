@@ -140,7 +140,8 @@ fn open_or_make_network() -> Result<*mut c_void> {
         "Flags": NETWORK_FLAGS,
         "Subnets": [{ "GatewayAddress": GATEWAY, "AddressPrefix": SUBNET, "IpSubnets": [{ "IpAddressPrefix": SUBNET }] }],
     });
-    let any_subnet = serde_json::json!({ "Name": "kulube", "Type": "ICS", "IsolateSwitch": true, "Flags": NETWORK_FLAGS });
+    let any_subnet =
+        serde_json::json!({ "Name": "kulube", "Type": "ICS", "IsolateSwitch": true, "Flags": NETWORK_FLAGS });
     let mut why = String::new();
     for settings in [with_subnet, any_subnet] {
         let mut network: *mut c_void = std::ptr::null_mut();

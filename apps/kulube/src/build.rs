@@ -203,7 +203,30 @@ fn copy_archive(context: &Path, source: &str, dest: &str) -> Result<(Vec<u8>, St
         builder.append_path_with_name(&real, file_name)?;
         if folder.is_empty() { "/".into() } else { folder }
     };
-    Ok((builder.into_inner()?, into))
+    Ok((as_docker_on_windows(builder.into_inner()?)?, into))
+}
+
+/// Windows files carry no execute bit, so every file of a context packed there would lose it and a copied script
+/// would not run. Docker gives every file it sends from Windows `rwxr-xr-x` for this reason; kulube does the same.
+#[cfg(windows)]
+fn as_docker_on_windows(archive: Vec<u8>) -> Result<Vec<u8>> {
+    let mut out = tar::Builder::new(Vec::new());
+    for entry in tar::Archive::new(archive.as_slice()).entries()? {
+        let entry = entry?;
+        let path = entry.path()?.into_owned();
+        let mut header = entry.header().clone();
+        header.set_mode(0o755);
+        match entry.link_name()? {
+            Some(target) => out.append_link(&mut header, &path, target.into_owned())?,
+            None => out.append_data(&mut header, &path, entry)?,
+        }
+    }
+    Ok(out.into_inner()?)
+}
+
+#[cfg(not(windows))]
+fn as_docker_on_windows(archive: Vec<u8>) -> Result<Vec<u8>> {
+    Ok(archive)
 }
 
 /// A hash of what the image is made from: the base, the Dockerfile and every file of the context.
