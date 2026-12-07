@@ -440,11 +440,12 @@ pub fn wait(c: &mut Connection, r: &Request, id: &str) -> Result<After> {
             last = output::state(&config.name);
         }
         seen_running |= running;
-        let done = match condition.as_str() {
-            "removed" => !here,
-            "next-exit" => !running && (seen_running || last.started_ns != began) && last.exit_code.is_some(),
-            _ => !running,
-        };
+        let done = !here
+            || match condition.as_str() {
+                "removed" => false,
+                "next-exit" => !running && (seen_running || last.started_ns != began) && last.exit_code.is_some(),
+                _ => !running,
+            };
         if done {
             break;
         }

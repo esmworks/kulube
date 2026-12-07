@@ -36,13 +36,14 @@ fn tags_path() -> PathBuf {
     dir().join("tags.json")
 }
 
-/// Every tag, with the id it names.
+/// Every tag, with the id it names. Tags kept in another spelling of the same name read as `normalize` writes them.
 pub fn tags() -> Result<BTreeMap<String, String>> {
-    match std::fs::read(tags_path()) {
-        Ok(bytes) => serde_json::from_slice(&bytes).context("the image tags cannot be read"),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
-        Err(e) => Err(e.into()),
-    }
+    let kept: BTreeMap<String, String> = match std::fs::read(tags_path()) {
+        Ok(bytes) => serde_json::from_slice(&bytes).context("the image tags cannot be read")?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
+        Err(e) => return Err(e.into()),
+    };
+    Ok(kept.into_iter().map(|(tag, id)| (normalize(&tag), id)).collect())
 }
 
 fn write_atomically(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
@@ -52,13 +53,32 @@ fn write_atomically(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// Tags or an image id as written on the command line: `name`, `name:tag` or an id.
+/// A tag or an image id in one spelling, docker's short one: `redis:7`, `docker.io/library/redis:7` and
+/// `index.docker.io/library/redis:7` are one image and are kept as `redis:7`; a tag left out is `latest`.
 fn normalize(tag: &str) -> String {
-    if tag.starts_with("sha256:") || tag.rsplit_once(':').is_some_and(|(_, t)| !t.contains('/')) {
-        tag.to_string()
-    } else {
-        format!("{tag}:latest")
+    if tag.starts_with("sha256:") {
+        return tag.to_string();
     }
+    let (name, version) = match tag.split_once('@') {
+        Some((name, digest)) => (name, format!("@{digest}")),
+        None => match tag.rsplit_once(':') {
+            Some((name, version)) if !version.contains('/') => (name, format!(":{version}")),
+            _ => (tag, ":latest".to_string()),
+        },
+    };
+    let mut name = name;
+    for hub in ["docker.io/", "index.docker.io/", "registry-1.docker.io/"] {
+        if let Some(rest) = name.strip_prefix(hub) {
+            name = rest;
+            break;
+        }
+    }
+    if let Some(rest) = name.strip_prefix("library/")
+        && !rest.contains('/')
+    {
+        name = rest;
+    }
+    format!("{name}{version}")
 }
 
 /// The image a tag or an id names.
@@ -169,4 +189,21 @@ fn disk_needed(id: &str) -> Result<bool> {
 #[cfg(not(windows))]
 fn disk_needed(_id: &str) -> Result<bool> {
     Ok(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalize;
+
+    #[test]
+    fn one_spelling_for_one_image() {
+        for spelling in ["redis:7", "docker.io/library/redis:7", "index.docker.io/library/redis:7", "library/redis:7"] {
+            assert_eq!(normalize(spelling), "redis:7");
+        }
+        assert_eq!(normalize("redis"), "redis:latest");
+        assert_eq!(normalize("docker.io/moby/buildkit:v1"), "moby/buildkit:v1");
+        assert_eq!(normalize("localhost:5000/app"), "localhost:5000/app:latest");
+        assert_eq!(normalize("ghcr.io/library/x:1"), "ghcr.io/library/x:1");
+        assert_eq!(normalize("sha256:abc"), "sha256:abc");
+    }
 }

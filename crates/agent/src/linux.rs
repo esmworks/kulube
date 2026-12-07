@@ -56,6 +56,7 @@ pub fn run() -> ! {
     {
         eprintln!("kulube-agent: {device} could not become the root: {e}");
     }
+    raise_open_files();
     crate::reaper::start();
     crate::trim::start();
     crate::dhcp::start();
@@ -223,6 +224,18 @@ fn machine_files(new: &str, options: &Options) -> io::Result<()> {
         mount(&source, &target, "", libc::MS_BIND, "")?;
     }
     Ok(())
+}
+
+/// The open files a process may hold, as a docker container starts with: servers such as redis and databases ask for
+/// many more than the kernel's default of 1024 and cannot raise the limit themselves.
+const OPEN_FILES: libc::rlim_t = 1_048_576;
+
+/// Raises the open files limit for the agent, which every process of the machine inherits.
+fn raise_open_files() {
+    let limit = libc::rlimit { rlim_cur: OPEN_FILES, rlim_max: OPEN_FILES };
+    if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &limit) } != 0 {
+        eprintln!("kulube-agent: the open files limit is not raised: {}", io::Error::last_os_error());
+    }
 }
 
 /// Mounts `source` on `target`, making `target` as a directory when it is missing.

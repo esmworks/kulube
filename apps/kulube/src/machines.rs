@@ -245,6 +245,7 @@ mod tests {
             ports: vec![],
             auto_remove: false,
             networks: BTreeMap::new(),
+            address: None,
         };
         assert_eq!(mac(&config), "fe:ee:dd:cc:bb:aa");
     }
