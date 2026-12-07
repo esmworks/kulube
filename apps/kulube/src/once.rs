@@ -12,7 +12,7 @@ pub fn run(args: &[String]) -> Result<i32> {
     let (name, command) = args.split_first().context("kulube run needs an image")?;
     let image = match images::find(name)? {
         Some(image) => image,
-        None => crate::docker::import(name)?,
+        None => crate::engine::import(name)?,
     };
     let argv: Vec<String> = if command.is_empty() {
         let config = &image.config;

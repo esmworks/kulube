@@ -1,6 +1,6 @@
 //! Where kulube finds its kernel and agent, and where it keeps what it makes.
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use std::path::PathBuf;
 
 /// Where kulube keeps its blobs, base disks and images: `KULUBE_HOME`, else the system's place for an application's
@@ -70,4 +70,19 @@ pub fn agent() -> Result<PathBuf> {
         bail!("no agent at {} (set KULUBE_AGENT)", path.display());
     }
     Ok(path)
+}
+
+/// Holds kulube's lock until dropped, so that two callers naming images at once do not lose one another's tags: the
+/// Engine API serves requests in parallel. It is not taken again while held: a second take in the same process waits
+/// for ever.
+pub fn lock() -> Result<std::fs::File> {
+    std::fs::create_dir_all(home())?;
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(home().join("lock"))
+        .context("kulube's lock file cannot be opened")?;
+    file.lock().context("kulube's lock cannot be taken")?;
+    Ok(file)
 }

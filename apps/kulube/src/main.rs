@@ -1,12 +1,14 @@
 //! kulube: bot computers as small Linux virtual machines.
 
 mod apart;
+mod args;
 mod arch;
 mod base;
 mod build;
 mod daemon;
 mod disk;
 mod docker;
+mod engine;
 mod dockerfile;
 mod guest;
 mod images;
@@ -17,6 +19,7 @@ mod oci;
 mod once;
 mod paths;
 mod reclaim;
+mod refusal;
 mod rootfs;
 mod selftest;
 mod vm;
@@ -72,6 +75,10 @@ fn main() {
         }
     };
     if let Err(e) = done {
+        if let Some(refusal) = refusal::of(&e) {
+            eprintln!("Error response from daemon: {refusal}");
+            std::process::exit(refusal.exit_code());
+        }
         eprintln!("kulube: {e:#}");
         std::process::exit(1);
     }

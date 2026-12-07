@@ -12,7 +12,7 @@ pub fn run(args: &[String]) -> Result<()> {
     let name = args.first().context("kulube selftest needs an image")?;
     let image = match images::find(name)? {
         Some(image) => image,
-        None => crate::docker::import(name)?,
+        None => crate::engine::import(name)?,
     };
     let scratch = base::tempfile_dir()?;
     let disk = scratch.join(format!("disk.{}", disk::EXT));
