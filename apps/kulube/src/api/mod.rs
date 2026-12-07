@@ -9,6 +9,7 @@ mod exec;
 mod http;
 mod images;
 pub(crate) mod networks;
+mod settings;
 mod snapshots;
 mod stats;
 mod system;
@@ -126,6 +127,8 @@ fn route(c: &mut Connection, r: &Request) -> Result<After> {
         ("GET", ["version"]) => system::version(c),
         ("GET", ["info"]) => system::info(c),
         ("GET", ["events"]) => events::stream(c, r),
+        ("GET", ["kulube", "defaults"]) => settings::get_defaults(c),
+        ("POST", ["kulube", "defaults"]) => settings::set_defaults(c, r),
 
         ("GET", ["containers", "json"]) => containers::list(c, r),
         ("POST", ["containers", "create"]) => containers::create(c, r),
@@ -139,6 +142,7 @@ fn route(c: &mut Connection, r: &Request) -> Result<After> {
         ("POST", ["containers", id, "attach"]) => containers::attach(c, r, id),
         ("POST", ["containers", id, "resize"]) => containers::resize(c, r, id),
         ("POST", ["containers", id, "internet"]) => networks::internet(c, r, id),
+        ("POST", ["containers", id, "update"]) => settings::update(c, r, id),
         ("GET", ["containers", id, "stats"]) => stats::stats(c, r, id),
         ("GET", ["containers", id, "snapshots"]) => snapshots::list(c, id),
         ("POST", ["containers", id, "snapshots"]) => snapshots::take(c, r, id),

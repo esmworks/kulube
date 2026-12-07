@@ -9,6 +9,7 @@ mod base;
 mod build;
 mod copy;
 mod daemon;
+mod defaults;
 mod disk;
 mod docker;
 mod dockerfile;

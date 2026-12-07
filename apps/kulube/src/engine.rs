@@ -127,6 +127,7 @@ fn make(spec: &Create, id: String, name: &str) -> Result<Config> {
             bail!("{volume}:{folder} is not a named volume and a folder");
         }
     }
+    let default = crate::defaults::load();
     let config = Config {
         id,
         name: name.to_string(),
@@ -134,8 +135,8 @@ fn make(spec: &Create, id: String, name: &str) -> Result<Config> {
         image_id: image.id.clone(),
         labels: spec.labels.clone(),
         hostname,
-        memory_mb: spec.memory_mb.unwrap_or(2048),
-        cpus: spec.cpus.unwrap_or(2.0).ceil().max(1.0) as usize,
+        memory_mb: spec.memory_mb.unwrap_or(default.memory_mb),
+        cpus: spec.cpus.map_or(default.cpus, |cpus| cpus.ceil().max(1.0) as usize),
         shm: spec.shm.clone().unwrap_or_else(|| "64m".into()),
         network: spec.network,
         env,

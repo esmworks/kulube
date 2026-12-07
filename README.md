@@ -74,6 +74,12 @@ network cards still can (see above).
   copy of a container's root disk, running or not, `POST /containers/{id}/snapshots/{name}/restore` puts a stopped
   container back to one, and `DELETE` removes one. Its volumes are not in it. On Windows the container must be
   stopped to take one.
+- **Size.** A machine's memory and CPUs are fixed while it runs: `docker update --memory --cpus` keeps a new size
+  for its next start and says so. CPUs are whole ones, rounded up. kulube does not start a container again by
+  itself, so `--restart` policies other than `no` are refused.
+- **Default size.** A container made without `--memory` or `--cpus` gets the size kept in `defaults.json` in the
+  data folder, 2 GB and 2 CPUs until changed in the desktop app's settings or with `GET` and `POST
+  /kulube/defaults` (`{"Memory": bytes, "NanoCpus": n}`).
 - **Windows.** Whether the docker command line there reaches the socket (it expects a named pipe) has not been
   tried.
 
@@ -88,7 +94,7 @@ Measured on an Apple M3 Pro with 18 GB, with `alpine:3.20`:
 | memory of an idle container: its virtual machine and its machine process | about 125 MB and 17 MB |
 | TCP between two containers on a network | about 110 MB/s |
 
-A machine is given 2 GB unless told otherwise (`--memory`), and gives what its guest does not use back to the host
+A machine is given 2 GB unless told otherwise (`--memory`, or the default size above), and gives what its guest does not use back to the host
 after a while; the figures above are after that.
 
 ## Parts
