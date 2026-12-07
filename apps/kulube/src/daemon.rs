@@ -8,7 +8,7 @@ use crate::guest::Guest;
 use crate::local::{UnixListener, UnixStream};
 use crate::machines::{self, Config, Control};
 use crate::output::{self, Record};
-use crate::{base, disk, initramfs, paths, ports, vm};
+use crate::{base, disk, initramfs, neighbors, paths, ports, vm};
 use anyhow::{Context, Result, anyhow, bail};
 use kulube_protocol::{Exec, PORT, Request, frame, read_frame, write_frame, write_request};
 use std::io::{Read, Write};
@@ -73,6 +73,9 @@ pub fn run(name: &str) -> Result<()> {
     machine.start()?;
     let started = (|| -> Result<vm::Stream> {
         let guest = Guest::wait(&machine, BOOT)?;
+        if let Err(e) = neighbors::join(&config, machine.clone()) {
+            eprintln!("kulube: {} is not on its networks: {e:#}", config.name);
+        }
         let exec = Exec {
             argv: config.argv.clone(),
             env: config.env.clone(),
@@ -97,6 +100,7 @@ pub fn run(name: &str) -> Result<()> {
     };
     let given = bound.iter().map(|(_, port)| port.clone()).collect();
     output::save_state(name, &output::State { started_ns: output::now_ns(), ports: given, ..Default::default() })?;
+    neighbors::announce(&config);
     let hub = Arc::new(Hub::new(&config, from_agent.try_clone()?)?);
     {
         let hub = hub.clone();
@@ -105,6 +109,7 @@ pub fn run(name: &str) -> Result<()> {
     ports::serve(bound, machine.clone());
 
     let listener = UnixListener::bind(&socket).context("the machine's socket could not be made")?;
+    neighbors::changed();
     crate::reclaim::spawn(machine.clone());
     let stopping = Arc::new(AtomicBool::new(false));
     {
@@ -119,6 +124,7 @@ pub fn run(name: &str) -> Result<()> {
             }
             eprintln!("kulube: the machine has stopped");
             let _ = std::fs::remove_file(&socket);
+            neighbors::changed();
             hub.wait_done(KEEP_EXIT);
             end(&config);
         });
@@ -177,6 +183,16 @@ fn serve(
             write_request(&mut agent, &request)?;
             relay(client, agent)
         }
+        Control::Refresh => {
+            neighbors::refresh();
+            client.write_all(b"\n")?;
+            Ok(())
+        }
+        Control::Inbound { from, port } => {
+            let mut agent = machine.connect(PORT)?;
+            write_request(&mut agent, &Request::Inbound { from, port })?;
+            relay(client, agent)
+        }
         Control::Attach { stdin, from } => hub.attach(client, stdin, from),
         Control::Resize { rows, cols } => hub.resize(rows, cols),
         Control::Reclaim => {
@@ -192,6 +208,7 @@ fn serve(
             stopping.store(true, Ordering::SeqCst);
             let clean = shut_down_or_cut(machine, grace_secs);
             let _ = std::fs::remove_file(socket);
+            neighbors::changed();
             if let Err(e) = &clean {
                 eprintln!("kulube: {} stopped without a clean disk: {e:#}", config.name);
             }
@@ -254,6 +271,7 @@ impl Hub {
         if let Err(e) = output::save_state(&self.name, &state) {
             eprintln!("kulube: the exit was not kept: {e:#}");
         }
+        neighbors::changed();
         let mut joined = self.joined.lock().unwrap_or_else(|p| p.into_inner());
         joined.exit = Some(code);
         for client in &mut joined.clients {
@@ -342,7 +360,7 @@ fn relay(client: UnixStream, agent: vm::Stream) -> Result<()> {
     let mut from_client = client.try_clone()?;
     let upward = std::thread::spawn(move || {
         let _ = std::io::copy(&mut from_client, &mut to_agent);
-        vm::shutdown(&to_agent);
+        vm::close_write(&to_agent);
     });
     let mut from_agent = agent;
     let mut to_client = client;

@@ -7,19 +7,19 @@ use std::path::Path;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
-pub use macos::{BOOT_ARGS, Machine, Stream, disk_name, shutdown, sole_disk};
+pub use macos::{BOOT_ARGS, Machine, Stream, close_write, disk_name, sole_disk};
 
 #[cfg(windows)]
 mod hcs;
 #[cfg(windows)]
 mod hns;
 #[cfg(windows)]
-pub use hcs::{BOOT_ARGS, Machine, Stream, disk_name, shutdown, sole_disk};
+pub use hcs::{BOOT_ARGS, Machine, Stream, close_write, disk_name, sole_disk};
 
 #[cfg(target_os = "linux")]
 mod qemu;
 #[cfg(target_os = "linux")]
-pub use qemu::{BOOT_ARGS, Machine, Stream, disk_name, shutdown, sole_disk};
+pub use qemu::{BOOT_ARGS, Machine, Stream, close_write, disk_name, sole_disk};
 
 pub struct Spec<'a> {
     pub kernel: &'a Path,

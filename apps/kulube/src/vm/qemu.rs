@@ -33,9 +33,9 @@ pub fn sole_disk() -> &'static str {
     "/dev/vda"
 }
 
-/// Ends both directions of a connection, so that a thread reading from it sees its end.
-pub fn shutdown(stream: &Stream) {
-    unsafe { libc::shutdown(stream.as_raw_fd(), libc::SHUT_RDWR) };
+/// Says that nothing more will be sent, while what the other end sends can still be read.
+pub fn close_write(stream: &Stream) {
+    unsafe { libc::shutdown(stream.as_raw_fd(), libc::SHUT_WR) };
 }
 
 /// How long QEMU may take to set the machine up and answer on its machine protocol.

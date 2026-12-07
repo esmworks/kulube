@@ -19,6 +19,7 @@ mod initramfs;
 mod listing;
 mod local;
 mod machines;
+mod neighbors;
 mod oci;
 mod once;
 mod output;

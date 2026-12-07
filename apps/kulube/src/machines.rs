@@ -47,6 +47,9 @@ pub struct Config {
     /// The networks the container is on, with the other names it has on each.
     #[serde(default)]
     pub networks: BTreeMap<String, Vec<String>>,
+    /// The container's address on its networks, given at its first start on one (`crate::neighbors`).
+    #[serde(default)]
+    pub address: Option<String>,
 }
 
 /// A container's TCP port published on one of the host's. A host port of 0 takes any free one.
@@ -76,6 +79,11 @@ pub enum Control {
     /// Passes a request about files (`Stat`, `Archive` or `Extract`) to the agent; from then on the connection carries
     /// the agent's frames both ways.
     Files { request: kulube_protocol::Request },
+    /// A connection another container on a shared network began to the machine's `port`, from its address `from`;
+    /// from then on the connection carries the agent's started or failure frame, then the bytes both ways.
+    Inbound { from: String, port: u16 },
+    /// Has the machine look again at who shares its networks; answered with a line once it has.
+    Refresh,
 }
 
 pub fn dir(name: &str) -> PathBuf {

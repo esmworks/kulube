@@ -183,8 +183,8 @@ fn networks_json(config: &Config) -> Value {
                 "NetworkID": crate::api::networks::id_of(network),
                 "EndpointID": "",
                 "Gateway": "",
-                "IPAddress": "",
-                "IPPrefixLen": 0,
+                "IPAddress": config.address.clone().unwrap_or_default(),
+                "IPPrefixLen": if config.address.is_some() { 16 } else { 0 },
                 "MacAddress": machines::mac(config),
                 "DNSNames": aliases,
             }),
@@ -360,8 +360,8 @@ pub fn inspect(c: &mut Connection, id: &str) -> Result<After> {
             "SandboxID": "",
             "Ports": port_map(ports),
             "SandboxKey": "",
-            "IPAddress": "",
-            "IPPrefixLen": 0,
+            "IPAddress": config.address.clone().unwrap_or_default(),
+            "IPPrefixLen": if config.address.is_some() { 16 } else { 0 },
             "Gateway": "",
             "MacAddress": machines::mac(&config),
             "Networks": networks_json(&config),
@@ -550,7 +550,8 @@ pub fn attach(c: &mut Connection, r: &Request, id: &str) -> Result<After> {
         return Ok(After::Close);
     }
     let began = std::time::Instant::now();
-    while !engine::up(&config) {
+    // The machine, not its process: a process that ends at once still has its output to give while the machine waits.
+    while !machines::running(&config) {
         if began.elapsed() > ATTACH_WAIT || machines::load(&config.name)?.is_none() {
             let _ = c.writer.shutdown(std::net::Shutdown::Both);
             return Ok(After::Close);

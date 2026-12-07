@@ -46,9 +46,9 @@ pub fn sole_disk() -> &'static str {
     "/dev/sda"
 }
 
-/// Ends both directions of a connection, so that a thread reading from it sees its end.
-pub fn shutdown(stream: &Stream) {
-    let _ = stream.shutdown(Shutdown::Both);
+/// Says that nothing more will be sent, while what the other end sends can still be read.
+pub fn close_write(stream: &Stream) {
+    let _ = stream.shutdown(Shutdown::Write);
 }
 
 /// `AF_HYPERV` and `HV_PROTOCOL_RAW` from `hvsocket.h`.

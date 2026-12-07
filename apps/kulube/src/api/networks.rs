@@ -182,6 +182,7 @@ fn change(r: &Request, c: &mut Connection, id: &str, join: bool) -> Result<After
         config.networks.remove(&network.name);
     }
     machines::save(&config)?;
+    crate::neighbors::changed();
     c.empty(200)?;
     Ok(After::KeepOpen)
 }

@@ -34,6 +34,18 @@ pub enum Request {
     /// Connects to a TCP port of the guest's own loopback, where a container's published port is served. Answered with
     /// a started frame, after which the connection carries the TCP stream's bytes both ways as they are, or a failure.
     Connect { port: u16 },
+    /// Puts the machine on its networks: it gets `address` on `tun0`, through which the other containers' addresses
+    /// are reached, and `/etc/hosts` gets `hosts`. Answered with a started frame; the connection then stays open. The
+    /// host sends a new `Network` on it whenever the hosts change, and the agent sends each connection the guest
+    /// begins to another address as a `Dial` in an output frame, to which the host answers with `Answer`.
+    Network { address: String, hosts: Vec<HostEntry> },
+    /// The host's answer to a `Dial`: with `accept`, the connection is taken, answered with a started frame, and then
+    /// carries its bytes both ways as they are; without it, the guest's connection is refused.
+    Answer { id: u64, accept: bool },
+    /// A connection another container began to this machine's port, made from that container's address `from` to
+    /// this machine's own. Answered with a started frame once it is made, after which it carries the bytes both ways
+    /// as they are, or with a failure when nothing listens there.
+    Inbound { from: String, port: u16 },
     /// Asks every process to end, kills what is left after `grace_secs`, writes the disks out and leaves them
     /// consistent; the host may then cut the power.
     Shutdown {
@@ -65,6 +77,21 @@ pub struct Exec {
     /// The terminal's rows and columns at the start.
     #[serde(default)]
     pub size: Option<(u16, u16)>,
+}
+
+/// A line of `/etc/hosts`: an address and the names it answers to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostEntry {
+    pub address: String,
+    pub names: Vec<String>,
+}
+
+/// A connection the guest began to another container's address, which waits for the host's `Answer`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Dial {
+    pub id: u64,
+    pub address: String,
+    pub port: u16,
 }
 
 /// What is at a path in the guest, as `Stat` reports it.

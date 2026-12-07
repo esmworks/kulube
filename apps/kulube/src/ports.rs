@@ -85,7 +85,7 @@ fn join(client: TcpStream, machine: &vm::Machine, port: u16) -> Result<()> {
     let mut from_client = client.try_clone()?;
     let upward = std::thread::spawn(move || {
         let _ = std::io::copy(&mut from_client, &mut to_agent);
-        vm::shutdown(&to_agent);
+        vm::close_write(&to_agent);
     });
     let mut buf = vec![0u8; 256 * 1024];
     let mut to_client = client;

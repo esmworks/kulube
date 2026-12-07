@@ -150,6 +150,7 @@ fn make(spec: &Create, id: String, name: &str) -> Result<Config> {
         ports: spec.ports.clone(),
         auto_remove: spec.auto_remove,
         networks: spec.networks.clone(),
+        address: None,
     };
     disk::clone(&images::disk_path(&image.id), &machines::root_disk(name))?;
     machines::save(&config)?;
