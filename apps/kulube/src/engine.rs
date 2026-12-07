@@ -275,7 +275,13 @@ pub fn create_volume(volume: &str, labels: &BTreeMap<String, String>) -> Result<
 /// working either way, since its disk is a copy of its own.
 pub fn remove_image(name: &str, force: bool) -> Result<()> {
     let image = images::find(name)?.ok_or_else(|| Refusal::NoSuchImage(name.to_string()))?;
-    if !force && let Some(user) = list()?.into_iter().find(|c| c.image_id == image.id) {
+    // A tag of an image another tag still names is only taken off, as docker does, so containers using the image
+    // keep it; only a removal that would delete the image is refused while one uses it.
+    let deletes = name.starts_with("sha256:") || images::tags()?.values().filter(|id| **id == image.id).count() <= 1;
+    if !force
+        && deletes
+        && let Some(user) = list()?.into_iter().find(|c| c.image_id == image.id)
+    {
         return Err(Refusal::ImageInUse { name: name.to_string(), container: user.name, id: image.id }.into());
     }
     images::remove(name)?;
