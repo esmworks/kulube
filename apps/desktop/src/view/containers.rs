@@ -1,14 +1,15 @@
 //! The containers place: the list grouped by compose project, and the chosen container's state, ports, controls and
-//! followed log.
+//! followed log or shell.
 
+use super::terminal::terminal;
 use super::{fact, message, pane, tool};
 use crate::App;
 use crate::client::Kind;
 use crate::live::Action;
 use crate::model::{Container, groups};
 use rune::{Color, El, GrowthSpec, ScrollSpec, col, el, row, text};
-use rune_kit::Kit;
 use rune_kit::shell::{SidebarRow, SidebarSection, Toolbar};
+use rune_kit::{Kit, SegmentedControl};
 use std::borrow::Cow;
 
 /// A small round mark of a container's state: green while it runs, grey when it does not, amber while an action is
@@ -105,7 +106,20 @@ fn container(s: &App, c: &Container, k: &Kit) -> El {
         });
         facts = facts.child(col().gap(2.0).child(text("Ports").font(k.ty.small).color(k.c.text_faint)).child(links));
     }
-    pane(s, k, "container").child(facts).child(log(s, k))
+    let tabs = SegmentedControl::new(&["Logs", "Terminal"], Some(usize::from(s.show_terminal)))
+        .label("Show")
+        .as_tabs()
+        .fit()
+        .on_pick(|s: &mut App, i, tx| {
+            s.show(i == 1);
+            if i == 1 {
+                tx.focus("terminal", false);
+            }
+        })
+        .build(k);
+    let tabs = row().key("show").child(tabs);
+    let body = if s.show_terminal { terminal(s, k, c.running()) } else { log(s, k) };
+    pane(s, k, "container").child(facts).child(tabs).child(body)
 }
 
 fn log(s: &App, k: &Kit) -> El {

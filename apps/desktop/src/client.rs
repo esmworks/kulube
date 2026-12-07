@@ -1,6 +1,7 @@
 //! Docker's Engine API over the local socket `kulube serve` listens on: just the HTTP/1.1 the app needs. Requests ask
 //! for the connection to close, answers are read by their length or by their chunks, and a streamed answer (followed
-//! logs, events) is read as it comes and ended by shutting the socket down.
+//! logs, events) is read as it comes and ended by shutting the socket down. An exec's start takes the connection over
+//! both ways, for a terminal.
 
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
@@ -30,6 +31,22 @@ pub struct Stream {
     /// Whether the body is docker's multiplexed stream (each piece behind an 8-byte header), not raw bytes.
     pub multiplexed: bool,
     closer: Closer,
+}
+
+/// A connection taken over by a process: its output to read, its input to write, and a way to end both.
+#[cfg(unix)]
+pub struct Hijacked {
+    /// Keeps what came in with the answer's head, the process's first output.
+    pub reader: BufReader<UnixStream>,
+    pub writer: UnixStream,
+    pub closer: Closer,
+}
+
+#[cfg(not(unix))]
+pub struct Hijacked {
+    pub reader: std::io::Empty,
+    pub writer: std::io::Sink,
+    pub closer: Closer,
 }
 
 /// Ends a stream from any thread: the reader then sees the end of its body.
@@ -134,8 +151,39 @@ impl Client {
         Ok(text)
     }
 
+    /// Posts a JSON body and takes the connection over in both directions, as an exec's start does once it answers
+    /// 101: what the process writes comes out of the reader, and what is written goes to the process.
+    #[cfg(unix)]
+    pub fn hijack(&self, path: &str, body: &Value) -> Result<Hijacked> {
+        let (head, reader) =
+            self.open("POST", path, Some(&serde_json::to_vec(body)?), "Connection: Upgrade\r\nUpgrade: tcp\r\n")?;
+        if head.status >= 300 {
+            let text = read_body(head.length, head.chunked, reader)?;
+            bail!(refusal(head.status, &text));
+        }
+        let writer = reader.get_ref().try_clone()?;
+        let closer = Closer { stream: std::sync::Arc::new(writer.try_clone()?) };
+        Ok(Hijacked { reader, writer, closer })
+    }
+
+    #[cfg(not(unix))]
+    pub fn hijack(&self, _: &str, _: &Value) -> Result<Hijacked> {
+        bail!("the desktop app reaches kulube only through a unix socket yet")
+    }
+
     #[cfg(unix)]
     fn request(&self, method: &str, path: &str, body: Option<&[u8]>) -> Result<(Head, BufReader<UnixStream>)> {
+        self.open(method, path, body, "Connection: close\r\n")
+    }
+
+    #[cfg(unix)]
+    fn open(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&[u8]>,
+        connection: &str,
+    ) -> Result<(Head, BufReader<UnixStream>)> {
         let mut stream = UnixStream::connect(&self.socket)
             .with_context(|| format!("no server answers on {}", self.socket.display()))?;
         let length = match body {
@@ -143,7 +191,7 @@ impl Client {
             None if method == "GET" => String::new(),
             None => "Content-Length: 0\r\n".into(),
         };
-        write!(stream, "{method} {path} HTTP/1.1\r\nHost: kulube\r\nConnection: close\r\n{length}\r\n")?;
+        write!(stream, "{method} {path} HTTP/1.1\r\nHost: kulube\r\n{connection}{length}\r\n")?;
         if let Some(body) = body {
             stream.write_all(body)?;
         }

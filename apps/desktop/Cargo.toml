@@ -16,6 +16,7 @@ path = "src/main.rs"
 [dependencies]
 anyhow = "1"
 serde_json = "1"
+vt100 = "0.18"
 rune = { git = "https://github.com/anomalyco/rune", rev = "4f4f904c15652a0467d18596cfed140c7d3291d3", default-features = false, features = ["accessibility", "dbus", "metal-backend", "png", "svg", "x11"] }
 rune-kit = { git = "https://github.com/anomalyco/rune", rev = "4f4f904c15652a0467d18596cfed140c7d3291d3", default-features = false }
 rune-theme-opencode = { git = "https://github.com/anomalyco/rune", rev = "4f4f904c15652a0467d18596cfed140c7d3291d3" }

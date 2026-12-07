@@ -6,6 +6,7 @@ use crate::model::{Container, Port};
 use crate::places::{Confirm, NewForm, Place, PullForm};
 use crate::resources::{Image, Network, Volume, now};
 use crate::run::RunForm;
+use crate::terminal::State;
 use crate::{App, Engine};
 use rune::TextEdit;
 
@@ -26,6 +27,8 @@ pub const ALL: &[Scene] = &[
     ("volume-remove", volume_remove),
     ("networks", networks),
     ("new-network", new_network),
+    ("terminal", terminal),
+    ("terminal-ended", terminal_ended),
 ];
 
 fn made_up(name: &str, project: Option<&str>, service: Option<&str>, running: bool, ports: &[(u16, u16)]) -> Container {
@@ -193,4 +196,22 @@ fn empty(s: &mut App) {
 
 fn down(s: &mut App) {
     s.engine = Engine::Down("no server answers on ~/Library/Application Support/kulube/docker.sock".into());
+}
+
+fn terminal(s: &mut App) {
+    list(s);
+    s.show_terminal = true;
+    s.terminal.of = s.selected.clone();
+    s.terminal.state = State::Open;
+    let shown = "root@shop-web-1:/# ls --color /\r\n\x1b[34mbin\x1b[0m  \x1b[34metc\x1b[0m  \x1b[34mhome\x1b[0m  \
+        \x1b[34musr\x1b[0m  \x1b[34mvar\x1b[0m  \x1b[32mentrypoint.sh\x1b[0m\r\nroot@shop-web-1:/# nginx -t\r\n\
+        nginx: configuration file /etc/nginx/nginx.conf test is \x1b[1;32msuccessful\x1b[0m\r\nroot@shop-web-1:/# ";
+    s.terminal.screen.lock().unwrap_or_else(|e| e.into_inner()).process(shown.as_bytes());
+}
+
+fn terminal_ended(s: &mut App) {
+    list(s);
+    s.show_terminal = true;
+    s.terminal.of = s.selected.clone();
+    s.terminal.state = State::Ended(None);
 }

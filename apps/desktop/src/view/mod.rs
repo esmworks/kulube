@@ -3,11 +3,12 @@
 
 mod containers;
 mod dialogs;
+mod terminal;
 mod things;
 
 use crate::places::Place;
 use crate::{App, Engine};
-use rune::{Align, Cx, El, col, el, row, text};
+use rune::{Align, Cx, El, Tx, col, el, row, text};
 use rune_kit::shell::{PaneMotion, Sidebar, SidebarRow, SidebarToggle, SplitView, Toolbar};
 use rune_kit::{Button, ButtonVariant, ControlSize, Kit};
 use rune_theme_opencode::icons as oc;
@@ -51,7 +52,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
         .pane_motion(PaneMotion::new())
         .reduced_motion(cx.is_reduced_motion())
         .build(k);
-    rune_kit::root(body, layer)
+    rune_kit::root(body, layer).on_paste(|s: &mut App, text: &str, _: &mut Tx| s.paste(text))
 }
 
 /// The four places, each with how many things it holds.

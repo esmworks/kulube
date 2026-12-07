@@ -11,6 +11,7 @@ mod resources;
 mod run;
 mod scenes;
 mod server;
+mod terminal;
 mod tray;
 mod view;
 
@@ -62,6 +63,9 @@ pub struct App {
     /// What a text field edits when its dialog has just closed.
     pub spare: rune::TextEdit,
     pub logs: logs::Logs,
+    /// Whether the chosen container's pane shows its shell rather than its log.
+    pub show_terminal: bool,
+    pub terminal: terminal::Terminal,
     pub sidebar: PaneState,
     live: Option<Live>,
     log_closer: Option<client::Closer>,
@@ -98,6 +102,8 @@ impl App {
             run_form: None,
             spare: rune::TextEdit::default(),
             logs: logs::Logs::default(),
+            show_terminal: false,
+            terminal: terminal::Terminal::default(),
             sidebar: PaneState::new(280.0).range(200.0, 480.0),
             live: None,
             log_closer: None,
@@ -128,6 +134,7 @@ impl App {
             }
             Some(_) => {}
         }
+        self.want_terminal();
         if let Some(tray) = &self.tray {
             tray::show_running(tray, self.containers.iter().filter(|c| c.running()).count());
         }
@@ -142,6 +149,7 @@ impl App {
         if self.selected.as_ref() != Some(&id) {
             self.selected = Some(id.clone());
             self.show_log(Some(id));
+            self.want_terminal();
         }
     }
 

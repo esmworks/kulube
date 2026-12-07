@@ -1,18 +1,21 @@
 //! The app's work with the server, all of it off the UI thread: the lists of containers, images, volumes and networks,
-//! kept current by the events stream; the shown container's followed log; and the actions a person takes, each of
+//! kept current by the events stream; the shown container's followed log and shell; and the actions a person takes, each of
 //! which can take seconds (a stop waits for the process to end, a pull for the download). Answers reach the app
 //! through its handle.
 
 use crate::App;
-use crate::client::{Client, Closer, Demux, Kind, encode};
+use crate::client::{Client, Closer, Demux, Hijacked, Kind, encode};
 use crate::model::Container;
 use crate::places::Place;
 use crate::resources::{Image, Network, Volume};
 use crate::run::Request;
+use crate::terminal::Screen;
 use rune::AppHandle;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
 /// How the app reaches the server and itself from another thread.
@@ -267,6 +270,112 @@ impl Live {
             };
             live.load();
             live.handle.update(move |s, _| s.ran(created, failure));
+        });
+    }
+}
+
+impl Live {
+    /// Opens a shell in container `id` at `size` (rows, columns) and feeds what it writes into `screen` off the UI
+    /// thread, asking the app for one redraw at a time; shell `generation` of the app's terminal.
+    pub fn open_terminal(
+        &self,
+        id: String,
+        generation: u64,
+        size: (u16, u16),
+        screen: Screen,
+        pending: Arc<AtomicBool>,
+    ) {
+        let live = self.clone();
+        std::thread::spawn(move || {
+            let mine = move |s: &App| s.terminal.generation == generation;
+            let opened = live.start_shell(&id, size);
+            let (exec, hijacked) = match opened {
+                Ok(opened) => opened,
+                Err(e) => {
+                    let why = format!("{e:#}");
+                    live.handle.update_if(move |s, _| {
+                        mine(s) && {
+                            s.terminal.ended(Some(why));
+                            true
+                        }
+                    });
+                    return;
+                }
+            };
+            let Hijacked { mut reader, writer, closer } = hijacked;
+            let (input, typed) = mpsc::channel::<Vec<u8>>();
+            std::thread::spawn(move || {
+                let mut writer = writer;
+                for bytes in typed {
+                    if writer.write_all(&bytes).is_err() {
+                        break;
+                    }
+                }
+            });
+            live.handle.update_if({
+                let closer = closer.clone();
+                move |s, tx| {
+                    if !mine(s) {
+                        closer.close();
+                        return false;
+                    }
+                    s.terminal.opened(exec, input, closer);
+                    tx.focus("terminal", false);
+                    true
+                }
+            });
+            let mut buffer = vec![0u8; 64 * 1024];
+            loop {
+                let n = match reader.read(&mut buffer) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => n,
+                };
+                screen.lock().unwrap_or_else(|e| e.into_inner()).process(&buffer[..n]);
+                if !pending.swap(true, Ordering::AcqRel) {
+                    live.handle.update_if(move |s, _| {
+                        s.terminal.take_pending();
+                        mine(s)
+                    });
+                }
+            }
+            closer.close();
+            live.handle.update_if(move |s, _| {
+                mine(s) && {
+                    s.terminal.ended(None);
+                    true
+                }
+            });
+        });
+    }
+
+    /// Asks the server for a shell (bash where the image has one) with a terminal of `size`, and joins it.
+    fn start_shell(&self, id: &str, (rows, cols): (u16, u16)) -> anyhow::Result<(String, Hijacked)> {
+        let shell = "if command -v bash >/dev/null 2>&1; then exec bash; else exec sh; fi";
+        let exec = self.client.post_json(
+            &format!("/containers/{}/exec", encode(id)),
+            &json!({
+                "AttachStdin": true,
+                "AttachStdout": true,
+                "AttachStderr": true,
+                "Tty": true,
+                "Cmd": ["/bin/sh", "-c", shell],
+                "Env": ["TERM=xterm-256color"],
+                "ConsoleSize": [rows, cols],
+            }),
+        )?;
+        let exec = exec.get("Id").and_then(Value::as_str).unwrap_or("").to_string();
+        let hijacked = self.client.hijack(
+            &format!("/exec/{exec}/start"),
+            &json!({ "Detach": false, "Tty": true, "ConsoleSize": [rows, cols] }),
+        )?;
+        Ok((exec, hijacked))
+    }
+
+    /// Tells shell `exec` its terminal is now `size`, so the program in it lays itself out again.
+    pub fn resize_terminal(&self, exec: String, (rows, cols): (u16, u16)) {
+        let client = self.client.clone();
+        std::thread::spawn(move || {
+            let _ = client.post(&format!("/exec/{exec}/resize?h={rows}&w={cols}"));
         });
     }
 }
