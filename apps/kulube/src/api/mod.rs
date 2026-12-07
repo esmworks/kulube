@@ -10,6 +10,9 @@ mod http;
 mod images;
 mod networks;
 mod system;
+
+pub use containers::default_network;
+pub use networks::name_of as network_name;
 mod volumes;
 
 use crate::args::Args;
@@ -31,6 +34,9 @@ pub fn default_socket() -> PathBuf {
 /// `kulube serve [--socket PATH]`.
 pub fn serve(args: &[String]) -> Result<()> {
     let args = Args::parse(args, &["--socket", "-H"])?;
+    if let Some(word) = args.switches.first().or(args.rest.first()) {
+        anyhow::bail!("serve takes only --socket PATH, not {word}");
+    }
     let socket = args
         .one(&["--socket", "-H"])
         .map(|s| PathBuf::from(s.trim_start_matches("unix://")))

@@ -61,6 +61,11 @@ fn all() -> Result<Vec<Network>> {
     Ok(networks)
 }
 
+/// The name of the network a name or an id means; refused as docker refuses when there is none.
+pub fn name_of(reference: &str) -> Result<String> {
+    Ok(find(reference)?.name)
+}
+
 fn find(reference: &str) -> Result<Network> {
     all()?
         .into_iter()

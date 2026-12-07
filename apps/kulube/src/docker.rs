@@ -72,6 +72,10 @@ pub fn create_spec(args: &Args) -> Result<Create> {
         }
         volumes.push((volume.to_string(), folder.to_string()));
     }
+    let mut networks = std::collections::BTreeMap::new();
+    if let Some(network) = crate::api::default_network(args.one(&["--network", "--net"]).as_deref()) {
+        networks.insert(crate::api::network_name(network)?, Vec::new());
+    }
     let labels = args.all(&["--label", "-l"]).into_iter().map(|l| match l.split_once('=') {
         Some((k, v)) => (k.to_string(), v.to_string()),
         None => (l, String::new()),
@@ -87,14 +91,14 @@ pub fn create_spec(args: &Args) -> Result<Create> {
         memory_mb: args.one(&["--memory", "-m"]).map(|m| machines::megabytes(&m)).transpose()?,
         cpus: args.one(&["--cpus"]).map(|c| engine::cpus(&c)).transpose()?,
         shm: args.one(&["--shm-size"]),
-        network: !matches!(args.one(&["--network", "--net"]).as_deref(), Some("none")),
+        network: !networks.is_empty(),
         workdir: args.one(&["-w", "--workdir"]),
         volumes,
         tty: args.has(&["-t", "--tty"]),
         stdin: args.has(&["-i", "--interactive"]),
         ports: args.all(&["-p", "--publish"]).iter().map(|p| crate::ports::parse(p)).collect::<Result<_>>()?,
         auto_remove: args.has(&["--rm"]),
-        networks: Default::default(),
+        networks,
     })
 }
 

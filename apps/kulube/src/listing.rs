@@ -121,7 +121,10 @@ fn command(config: &Config) -> String {
 
 fn status(config: &Config, running: bool, state: &output::State, now_ns: u64) -> (String, &'static str) {
     let ago = |ns: u64| times::human(now_ns.saturating_sub(ns) / 1_000_000_000);
-    if running {
+    // A machine kulube 0.1.0 started has no start time to count from.
+    if running && state.started_ns == 0 {
+        ("Up".into(), "running")
+    } else if running {
         (format!("Up {}", ago(state.started_ns)), "running")
     } else if state.started_ns == 0 {
         ("Created".into(), "created")

@@ -160,7 +160,10 @@ fn port_map(ports: &[Port]) -> Value {
 fn status_of(config: &Config, running: bool, state: &output::State) -> (&'static str, String) {
     let now = output::now_ns();
     let ago = |ns: u64| times::human(now.saturating_sub(ns) / 1_000_000_000);
-    if running {
+    // A machine kulube 0.1.0 started has no start time to count from.
+    if running && state.started_ns == 0 {
+        ("running", "Up".into())
+    } else if running {
         ("running", format!("Up {}", ago(state.started_ns)))
     } else if state.started_ns == 0 {
         ("created", "Created".into())

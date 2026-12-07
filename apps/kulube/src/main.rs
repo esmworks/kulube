@@ -34,31 +34,43 @@ mod times;
 mod vm;
 
 const USAGE: &str = "usage:
+  kulube serve [--socket PATH]
+                           serve docker's Engine API, for docker's command line and compose
+                           (DOCKER_HOST=unix://PATH; DOCKER_BUILDKIT=0 for docker build)
+  kulube run [-d] [-i] [-t] [--rm] [--name NAME] [--network NETWORK] [-p [IP:]HOST:PORT] [-v VOLUME:/FOLDER]
+             [-e K=V] [-w FOLDER] [--label K=V] [--hostname H] [--memory 2g] [--cpus N] [--pids-limit N]
+             [--shm-size 1g] [--entrypoint PROGRAM] IMAGE [COMMAND...]
+                           make a container and start it, as `docker run`
+  kulube create ...        make a container without starting it; the flags of run
+  kulube start [-a] NAME | stop [--time N] NAME | rm [-f] NAME | wait NAME | attach NAME
+  kulube ps [-a] [-q] [--filter K=V] [--format FORMAT]
+  kulube logs [-f] [-t] [--tail N] [--since T] [--until T] NAME
+  kulube exec [-i] [-t] [-w FOLDER] [-e K=V] [-u USER] NAME COMMAND...
+  kulube cp NAME:PATH PATH | cp PATH NAME:PATH
+  kulube inspect [--type container|image] [--format FORMAT] NAME
+  kulube images [-q] [--format FORMAT] | tag IMAGE TAG | rmi [-f] IMAGE...
   kulube pull IMAGE        pull an image's layers and list what it holds
-  kulube base IMAGE        make (or find) the ext4 disk an image's builds start from
   kulube build [--pull] --tag TAG [--memory MB] [--cpus N] DIR
                            build an image from DIR/Dockerfile
   kulube image inspect --format FORMAT IMAGE
-                           {{.Id}} or {{index .Config.Labels \"KEY\"}}
-  kulube run -d --name NAME [--label K=V] [--network bridge|none] [-v VOLUME:/FOLDER] [--hostname H]
-             [--memory 2g] [--cpus N] [--shm-size 1g] [-e K=V] IMAGE [COMMAND...]
-                           make a machine and start it in the background, as `docker run -d`
-  kulube start NAME | stop [--time N] NAME | rm [-f] NAME
-  kulube inspect --type container --format '{{.State.Running}} {{.Config.Image}}' NAME
-  kulube exec [-i] [-w FOLDER] [-e K=V] NAME COMMAND...
   kulube volume rm [--force] VOLUME
-  kulube rmi [-f] IMAGE...                 (also: kulube image rm)
-  kulube reclaim NAME                      give the memory the guest does not use back to the host now
+  kulube reclaim NAME      give the memory the guest does not use back to the host now
   kulube version [--format '{{.Server.Version}}']
+  kulube base IMAGE        make (or find) the ext4 disk an image's builds start from
   kulube run-once IMAGE [COMMAND...]
                            run one command in a throwaway machine made from IMAGE
   kulube selftest IMAGE    check the agent on one machine that stays up
 
+Networks are made with docker's command line through kulube serve: docker network create NAME.
 KULUBE_KERNEL, KULUBE_AGENT and KULUBE_HOME name the kernel, the agent and the data folder.";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let rest = args.get(1..).unwrap_or(&[]);
+    if matches!(args.first().map(String::as_str), Some("help" | "--help" | "-h")) {
+        println!("{USAGE}");
+        return;
+    }
     let done = match args.first().map(String::as_str) {
         Some("base") => make_base(rest),
         Some("build") => build(rest),
