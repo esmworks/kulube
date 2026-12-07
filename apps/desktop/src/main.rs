@@ -1,0 +1,251 @@
+//! kulube's desktop app: the containers of the kulube server on this computer, kept current by its events, with
+//! their logs and the controls to start, stop, restart and remove them. It talks to the server only through docker's
+//! Engine API, as docker's own tools do.
+
+mod client;
+mod live;
+mod logs;
+mod model;
+mod scenes;
+mod server;
+mod tray;
+mod view;
+
+use live::{Action, Live};
+use model::Container;
+use rune::{App as Window, AppSpec};
+use rune_kit::shell::PaneState;
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::Mutex;
+
+/// Whether the app reaches the server.
+pub enum Engine {
+    Connecting,
+    Up,
+    Down(String),
+}
+
+pub struct App {
+    pub engine: Engine,
+    pub socket: PathBuf,
+    pub containers: Vec<Container>,
+    /// The chosen container's id.
+    pub selected: Option<String>,
+    /// Containers an action is under way on.
+    pub busy: BTreeMap<String, Action>,
+    /// The last thing that went wrong, until it is dismissed.
+    pub notice: Option<String>,
+    /// The container whose removal waits for a yes.
+    pub confirm_remove: Option<String>,
+    pub logs: logs::Logs,
+    pub sidebar: PaneState,
+    live: Option<Live>,
+    log_closer: Option<client::Closer>,
+    tray: Option<rune::Tray>,
+    /// The way back into the app from another thread; none when drawn headless.
+    handle: Option<rune::AppHandle<App>>,
+}
+
+/// The server this app started, stopped when the app quits.
+static STARTED: Mutex<Option<server::Started>> = Mutex::new(None);
+
+impl App {
+    fn new() -> App {
+        App {
+            engine: Engine::Connecting,
+            socket: server::socket(),
+            containers: Vec::new(),
+            selected: None,
+            busy: BTreeMap::new(),
+            notice: None,
+            confirm_remove: None,
+            logs: logs::Logs::default(),
+            sidebar: PaneState::new(280.0).range(200.0, 480.0),
+            live: None,
+            log_closer: None,
+            tray: None,
+            handle: None,
+        }
+    }
+
+    pub fn chosen(&self) -> Option<&Container> {
+        self.selected.as_ref().and_then(|id| self.containers.iter().find(|c| &c.id == id))
+    }
+
+    pub fn set_containers(&mut self, containers: Vec<Container>) {
+        self.engine = Engine::Up;
+        self.containers = containers;
+        if self.chosen().is_none() {
+            self.selected = self.containers.first().map(|c| c.id.clone());
+        }
+        let chosen = self.chosen().map(|c| (c.id.clone(), c.running()));
+        match chosen {
+            None => {
+                if self.logs.of.is_some() {
+                    self.show_log(None);
+                }
+            }
+            Some((id, running)) if self.logs.of.as_ref() != Some(&id) || (running && self.logs.ended) => {
+                self.show_log(Some(id))
+            }
+            Some(_) => {}
+        }
+        if let Some(tray) = &self.tray {
+            tray::show_running(tray, self.containers.iter().filter(|c| c.running()).count());
+        }
+    }
+
+    /// The server stopped answering.
+    pub fn lost(&mut self, why: String) {
+        self.engine = Engine::Down(why);
+    }
+
+    pub fn select(&mut self, id: String) {
+        if self.selected.as_ref() != Some(&id) {
+            self.selected = Some(id.clone());
+            self.show_log(Some(id));
+        }
+    }
+
+    fn show_log(&mut self, of: Option<String>) {
+        if let Some(closer) = self.log_closer.take() {
+            closer.close();
+        }
+        let generation = self.logs.begin(of.clone());
+        if let (Some(id), Some(live)) = (of, &self.live) {
+            self.log_closer = live.follow(&id, generation);
+        }
+    }
+
+    /// A person asked for `action`: a removal waits for a yes, the rest start now.
+    pub fn ask(&mut self, id: String, action: Action) {
+        if action == Action::Remove {
+            self.confirm_remove = Some(id);
+        } else {
+            self.run(id, action);
+        }
+    }
+
+    pub fn confirm(&mut self) {
+        if let Some(id) = self.confirm_remove.take() {
+            self.run(id, Action::Remove);
+        }
+    }
+
+    fn run(&mut self, id: String, action: Action) {
+        let Some(live) = &self.live else { return };
+        self.notice = None;
+        self.busy.insert(id.clone(), action);
+        live.act(id, action);
+    }
+
+    pub fn stop_all(&mut self) {
+        let running: Vec<String> = self
+            .containers
+            .iter()
+            .filter(|c| c.running() && !self.busy.contains_key(&c.id))
+            .map(|c| c.id.clone())
+            .collect();
+        for id in running {
+            self.run(id, Action::Stop);
+        }
+    }
+
+    pub fn retry(&mut self) {
+        match (&self.live, &self.handle) {
+            (Some(live), _) => live.reload(),
+            (None, Some(handle)) => {
+                self.engine = Engine::Connecting;
+                connect(handle.clone(), true);
+            }
+            (None, None) => {}
+        }
+    }
+}
+
+/// Reaches the server off the UI thread (starting one if `may_start` and none answers) and follows it.
+fn connect(handle: rune::AppHandle<App>, may_start: bool) {
+    std::thread::spawn(move || match server::connect(may_start) {
+        Ok((client, started)) => {
+            *STARTED.lock().unwrap_or_else(|e| e.into_inner()) = started;
+            let live = Live { client, handle: handle.clone() };
+            handle.update({
+                let live = live.clone();
+                move |s, _| s.live = Some(live)
+            });
+            live.watch();
+        }
+        Err(e) => {
+            let why = format!("{e:#}");
+            handle.update(move |s, _| s.engine = Engine::Down(why));
+        }
+    });
+}
+
+fn stop_started_server() {
+    if let Some(started) = STARTED.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        started.stop();
+    }
+}
+
+fn main() {
+    let headless = rune::is_headless();
+    let spec = AppSpec {
+        fonts: rune_theme_opencode::FONTS,
+        families: rune_theme_opencode::FAMILIES,
+        scenes: scenes::ALL,
+        ..AppSpec::new("kulube", (1100.0, 720.0), App::new, view::view)
+    };
+    let chrome = rune::Chrome { full_size_content: true, traffic_lights: Some((16.0, 25.0)), drag_regions: true };
+    // The list's ages ("Up 4 minutes") are the server's words when it was loaded, and no event comes while nothing
+    // changes; the window loads it again when it comes to the front, so they are not stale when looked at.
+    let mut window = Window::new(spec).chrome(chrome).on_focus(|s: &mut App, focused, _| {
+        if focused && let Some(live) = &s.live {
+            live.reload();
+        }
+    });
+    let handle = window.handle();
+    if headless {
+        // Drawn headless the app starts no server and puts no icon in the menu bar. Its scenes are made up; with
+        // `--realtime` it shows a server that already answers, for a check against a real one.
+        window = window.on_ready(move |_| connect(handle.clone(), false));
+    } else {
+        let tray = tray::start(handle.clone());
+        let first = handle.clone();
+        window = window
+            .keep_running()
+            .init(move || App { tray, handle: Some(first), ..App::new() })
+            .on_ready(move |_| connect(handle.clone(), true));
+    }
+    window.run();
+    stop_started_server();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_removal_waits_for_a_yes() {
+        let mut app = App::new();
+        scenes::list(&mut app);
+        let id = app.selected.clone().unwrap();
+        app.ask(id.clone(), Action::Remove);
+        assert_eq!(app.confirm_remove.as_deref(), Some(id.as_str()));
+        assert!(app.busy.is_empty(), "nothing is removed before the yes");
+    }
+
+    #[test]
+    fn the_first_container_is_chosen_and_a_gone_one_is_let_go() {
+        let mut app = App::new();
+        scenes::list(&mut app);
+        let list = app.containers.clone();
+        app.selected = None;
+        app.set_containers(list.clone());
+        assert_eq!(app.selected.as_deref(), Some(list[0].id.as_str()));
+        app.set_containers(list[1..].to_vec());
+        assert_eq!(app.selected.as_deref(), Some(list[1].id.as_str()));
+        assert_eq!(app.logs.of.as_deref(), Some(list[1].id.as_str()));
+    }
+}

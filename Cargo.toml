@@ -1,6 +1,8 @@
 [workspace]
 resolver = "2"
 members = ["crates/agent", "crates/protocol", "apps/kulube"]
+# The desktop app builds on its own, with the patch block Rune needs.
+exclude = ["apps/desktop"]
 
 [workspace.package]
 version = "0.2.0"

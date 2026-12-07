@@ -4,6 +4,7 @@
 /docs/
 
 /target/
+/apps/desktop/target/
 .DS_Store
 .env
 /dist/
