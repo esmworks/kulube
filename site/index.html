@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>kulube: Linux machines with the docker commands your program already speaks</title>
-<meta name="description" content="kulube runs Linux machines on macOS, Windows and Linux and takes the docker commands a program already gives. One virtual machine per container, written in Rust.">
+<title>kulube: every container in a virtual machine of its own</title>
+<meta name="description" content="kulube runs every container in a Linux virtual machine of its own, on macOS, Windows and Linux, and works with the docker command line and compose. Written in Rust.">
 <meta property="og:title" content="kulube">
-<meta property="og:description" content="Run Linux machines on macOS, Windows and Linux with the docker commands your program already speaks. One virtual machine per container.">
+<meta property="og:description" content="Every container in a virtual machine of its own, on macOS, Windows and Linux, with the docker command line and compose.">
 <meta property="og:url" content="https://esmworks.github.io/kulube/">
 <meta property="og:type" content="website">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='3' y='9' width='26' height='18' rx='3' fill='%232f6fdb'/%3E%3Cpath d='M7 9 16 3l9 6' fill='none' stroke='%232f6fdb' stroke-width='3' stroke-linejoin='round'/%3E%3Crect x='13' y='17' width='6' height='10' fill='%23fff'/%3E%3C/svg%3E">
@@ -153,8 +153,8 @@ footer a { color: var(--muted); }
 <main>
   <div class="hero">
     <div class="wrap">
-      <h1>Linux machines for the docker commands your program already speaks</h1>
-      <p class="lead">kulube runs each container as a virtual machine of its own, on macOS, Windows and Linux. A program that calls <code>docker</code> can call kulube instead, with no daemon to install and nothing of the host shared but the network.</p>
+      <h1>Every container in a virtual machine of its own</h1>
+      <p class="lead">kulube runs each container as a Linux virtual machine on macOS, Windows and Linux, so code you do not trust shares no kernel, files or processes with your computer or with the other containers. The docker command line, compose and docker's libraries work with it unchanged, and it is small enough to ship inside your own program.</p>
       <div class="actions">
         <a class="button primary" href="#install">Install with npm</a>
         <a class="button" href="https://github.com/esmworks/kulube/releases">Download a release</a>
@@ -168,15 +168,15 @@ footer a { color: var(--muted); }
   <section id="why">
     <div class="wrap">
       <h2>Why a machine per container</h2>
-      <p>Containers share the host's kernel. kulube gives every one its own kernel and memory instead, so a machine reaches the host only through the network, and the host needs no container runtime at all.</p>
+      <p>Containers usually share one kernel, so a process that escapes one reaches the others. kulube gives every container its own kernel and memory instead, which suits code an AI agent writes, builds from strangers and anything else you would rather keep apart.</p>
       <div class="grid pairs">
         <div class="card">
           <h3>Its own kernel</h3>
           <p>Each machine boots a small Linux kernel with the image's files as its disk, behind the hypervisor's wall instead of a shared kernel.</p>
         </div>
         <div class="card">
-          <h3>Drop-in for docker</h3>
-          <p>It takes the docker commands programs use, so code written for docker runs unchanged when it is pointed at kulube.</p>
+          <h3>Speaks docker</h3>
+          <p>It takes docker's commands and serves docker's Engine API on a local socket, so the tools and code written for docker run unchanged when pointed at it.</p>
         </div>
         <div class="card">
           <h3>The system's own hypervisor</h3>
@@ -184,7 +184,7 @@ footer a { color: var(--muted); }
         </div>
         <div class="card">
           <h3>Small</h3>
-          <p>One Rust program, one static agent and one kernel. Disks are trimmed so that deleted files give their space back to the host.</p>
+          <p>One Rust program, one static agent and one kernel. An idle container takes about 140 MB and starts in under a second, and unused memory and deleted files go back to the host.</p>
         </div>
       </div>
     </div>
@@ -192,12 +192,15 @@ footer a { color: var(--muted); }
 
   <section id="commands">
     <div class="wrap">
-      <h2>The docker commands it takes</h2>
-      <p>The ones programs call when they drive docker from code: making, running and removing machines, running commands in them, and building and pulling images.</p>
+      <h2>Use it with docker's tools</h2>
+      <p>The <code>kulube</code> command takes docker's verbs itself. To use the docker command line, compose or a library that talks to docker's daemon, serve the Engine API and point <code>DOCKER_HOST</code> at it.</p>
       <div class="commands">
-        <code>run -d</code><code>exec [-i]</code><code>inspect</code><code>stop</code><code>start</code><code>rm</code><code>volume rm</code><code>build</code><code>image inspect</code><code>rmi</code><code>version</code>
+        <code>run -d -it --rm -p</code><code>create</code><code>start</code><code>stop</code><code>rm</code><code>ps</code><code>logs -f</code><code>exec -it</code><code>cp</code><code>wait</code><code>attach</code><code>inspect</code><code>images</code><code>tag</code><code>rmi</code><code>build</code><code>volume</code>
       </div>
-      <p class="note">Images are pulled from a registry such as Docker Hub, or built from a Dockerfile.</p>
+      <pre><code><span class="dim">$</span> kulube serve &amp;
+<span class="dim">$</span> export DOCKER_HOST="unix://$HOME/Library/Application Support/kulube/docker.sock"
+<span class="dim">$</span> docker compose up</code></pre>
+      <p class="note">Containers on a shared network reach each other by name over TCP. Volumes are named volumes; folders of the host are not shared. Builds use the classic builder: <code>DOCKER_BUILDKIT=0 docker build .</code></p>
     </div>
   </section>
 
@@ -246,11 +249,11 @@ kulube version</code></pre>
       <div class="grid">
         <div class="card">
           <h3>The program</h3>
-          <p>Pulls and builds images, keeps machines and their disks, and answers the docker commands.</p>
+          <p>Pulls and builds images, keeps machines and their disks, answers the docker commands and serves docker's Engine API.</p>
         </div>
         <div class="card">
           <h3>The agent</h3>
-          <p>The first process of every machine. It mounts the disks, starts the image's command and runs what the host asks over vsock.</p>
+          <p>The first process of every machine. It mounts the disks, starts the image's command, runs what the host asks over vsock and carries connections between containers.</p>
         </div>
         <div class="card">
           <h3>The kernel</h3>
@@ -263,7 +266,7 @@ kulube version</code></pre>
 
 <footer>
   <div class="wrap">
-    <span>kulube is Apache-2.0 licensed. The kernel is under the GNU GPL version 2.</span>
+    <span>kulube is Apache-2.0 licensed. The kernel is under the GNU GPL version 2. Docker is a trademark of Docker, Inc.; kulube is not affiliated with it.</span>
     <span>
       <a href="https://github.com/esmworks/kulube">GitHub</a> &nbsp;·&nbsp;
       <a href="https://github.com/esmworks/kulube/releases">Releases</a> &nbsp;·&nbsp;

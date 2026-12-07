@@ -1,9 +1,15 @@
 # kulube
 
-Runs Linux machines on macOS, Windows and Linux, and takes the docker commands a program already gives (`run -d`,
-`exec [-i]`, `inspect`, `stop`, `start`, `rm`, `volume rm`, `build`, `image inspect`, `rmi`, `version`), so the
-program can use it in place of docker. Each machine is a virtual machine of its own, made from an image's files;
-nothing of the host is shared with it but the network, through NAT.
+Runs each container in a Linux virtual machine of its own, on macOS, Windows and Linux. A container shares no
+kernel, files or processes with the host or with the other containers: it has its own network card behind NAT, and
+reaches another container only through a network the two share. That makes it a place for code you do not trust,
+such as what an AI agent writes, and it is small enough to ship inside another program, which then needs no
+container engine installed.
+
+It speaks docker. The `kulube` command takes docker's verbs (`run [-d] [-it] [--rm] [-p]`, `create`, `start`,
+`stop`, `rm`, `ps`, `logs [-f]`, `exec [-it]`, `cp`, `wait`, `attach`, `inspect`, `images`, `tag`, `rmi`,
+`build`, `volume`), and `kulube serve` answers docker's Engine API on a local socket, so the `docker` command line,
+compose and the libraries that talk to docker's daemon work with it unchanged.
 
 | Host | Hypervisor | Needs |
 | --- | --- | --- |
@@ -37,13 +43,50 @@ npm installs the program for this computer (`@kulube/darwin-arm64`, `@kulube/lin
 macOS stops a downloaded archive's program, which is signed ad hoc and not notarized, until `xattr -d
 com.apple.quarantine kulube` is run on it; a program npm installed carries no such mark.
 
+## With docker's tools
+
+```sh
+kulube serve &
+export DOCKER_HOST="unix://$HOME/Library/Application Support/kulube/docker.sock"
+docker run --rm alpine:3.20 echo hello
+docker compose up
+```
+
+The socket is `docker.sock` in the data folder (below), or the path given with `--socket`; only its owner may use
+it. What differs from docker:
+
+- **Builds** go through the classic builder: `DOCKER_BUILDKIT=0 docker build .`. BuildKit, which `docker build`
+  and `docker buildx` use by default, is not served.
+- **Volumes** are named volumes only, each a disk of its own. A folder of the host (`-v /path:/in/container`) is
+  refused, since sharing the host's files is what the machines are kept from.
+- **Networks.** A container on a named network (compose makes one per project) gets an address in 10.89.0.0/16,
+  and the containers on the same network reach it by its name, its aliases (compose's service names) or that
+  address. TCP only for now: no UDP between containers, and no IPv6. As with docker, the default `bridge` network
+  gives no names. Containers that share no network cannot reach each other.
+- **Windows.** Whether the docker command line there reaches the socket (it expects a named pipe) has not been
+  tried.
+
+## What a container costs
+
+Measured on an Apple M3 Pro with 18 GB, with `alpine:3.20`:
+
+| | |
+| --- | --- |
+| `docker run --rm alpine true`, from the command to its exit | 0.84 s |
+| `docker run -d` until `docker exec` answers | 0.43 to 0.61 s |
+| memory of an idle container: its virtual machine and its machine process | about 125 MB and 17 MB |
+| TCP between two containers on a network | about 110 MB/s |
+
+A machine is given 2 GB unless told otherwise (`--memory`), and gives what its guest does not use back to the host
+after a while; the figures above are after that.
+
 ## Parts
 
 - `apps/kulube`: the program. It pulls images, builds them from a Dockerfile, keeps machines with their disks, and
   runs one background process per running machine (`kulube machine-process NAME`) that holds its virtual machine.
 - `crates/agent`: the first process of every machine, a static Linux binary. It mounts the machine's disks, starts
   the image's command, runs what the host asks over vsock, keeps the machine's IP, trims its disks and reports its
-  memory.
+  memory. It also answers, with its own TCP stack, the packets the guest sends to other containers' addresses.
 - `crates/protocol`: what the two say to each other.
 - `kernel/`: the Linux kernel the machines boot, built in a kulube machine (see its README).
 
@@ -84,3 +127,5 @@ where programs that use kulube in place of docker look for it when it is not on 
 ## License
 
 Apache License 2.0. The kernel is under the GNU GPL version 2; see `NOTICE`.
+
+Docker is a trademark of Docker, Inc. kulube is not affiliated with or endorsed by Docker, Inc.
