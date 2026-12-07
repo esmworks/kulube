@@ -93,10 +93,11 @@ pub fn session(stream: UnixStream, stdin: bool, tty: bool) -> Result<End> {
     Ok(end)
 }
 
-/// Joins the machine's own process and gives its exit code, as a `run` without `-d` and `attach` end with it.
-pub fn join_main(config: &machines::Config, logs: bool) -> Result<i32> {
+/// Joins the machine's own process and gives its exit code, as a `run` without `-d` and `attach` end with it. With
+/// `from`, what the process said from that offset of its log on comes first.
+pub fn join_main(config: &machines::Config, from: Option<u64>) -> Result<i32> {
     let mut stream = engine::connect(config)?;
-    machines::send(&mut stream, &Control::Attach { stdin: config.stdin, logs })?;
+    machines::send(&mut stream, &Control::Attach { stdin: config.stdin, from })?;
     match session(stream, config.stdin, config.tty)? {
         End::Exit(code) => Ok(code),
         End::Failed(why) => Err(anyhow!(why)),
@@ -107,7 +108,7 @@ pub fn join_main(config: &machines::Config, logs: bool) -> Result<i32> {
 pub fn attach(args: &[String]) -> Result<i32> {
     let args = Args::parse(args, &["--detach-keys"])?;
     let name = args.rest.first().ok_or_else(|| anyhow!("attach needs a container"))?;
-    join_main(&engine::find(name)?, false)
+    join_main(&engine::find(name)?, None)
 }
 
 /// `wait`: blocks until each container has stopped and prints its exit code.

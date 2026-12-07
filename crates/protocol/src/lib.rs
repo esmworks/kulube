@@ -50,7 +50,7 @@ pub enum Request {
     },
 }
 
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct Exec {
     pub argv: Vec<String>,
     /// `NAME=value`, the whole environment of the process.

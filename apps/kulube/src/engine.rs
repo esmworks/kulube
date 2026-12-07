@@ -69,6 +69,7 @@ pub struct Create {
     pub stdin: bool,
     pub ports: Vec<machines::Port>,
     pub auto_remove: bool,
+    pub networks: BTreeMap<String, Vec<String>>,
 }
 
 /// Makes a container from its image (pulling the image when it is not here), without starting it.
@@ -148,6 +149,7 @@ fn make(spec: &Create, id: String, name: &str) -> Result<Config> {
         stdin: spec.stdin,
         ports: spec.ports.clone(),
         auto_remove: spec.auto_remove,
+        networks: spec.networks.clone(),
     };
     disk::clone(&images::disk_path(&image.id), &machines::root_disk(name))?;
     machines::save(&config)?;
@@ -226,6 +228,28 @@ pub fn remove_volume(volume: &str) -> Result<()> {
         return Err(Refusal::VolumeInUse(volume.to_string()).into());
     }
     std::fs::remove_file(disk)?;
+    let _ = std::fs::remove_file(volume_record(volume));
+    Ok(())
+}
+
+/// Where a volume's labels and creation time are kept beside its disk.
+pub fn volume_record(volume: &str) -> std::path::PathBuf {
+    paths::home().join("volumes").join(format!("{volume}.json"))
+}
+
+/// A volume's disk, made empty when it is not there, and its labels kept.
+pub fn create_volume(volume: &str, labels: &BTreeMap<String, String>) -> Result<()> {
+    if !machines::valid_name(volume) {
+        bail!("{volume} is not a volume name");
+    }
+    let disk_path = machines::volume_disk(volume);
+    if !disk_path.is_file() {
+        disk::clone(&base::blank_volume()?, &disk_path)?;
+    }
+    if !volume_record(volume).is_file() {
+        let record = serde_json::json!({ "Labels": labels, "CreatedAt": crate::times::rfc3339(now()) });
+        std::fs::write(volume_record(volume), serde_json::to_vec_pretty(&record)?)?;
+    }
     Ok(())
 }
 

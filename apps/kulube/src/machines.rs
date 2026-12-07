@@ -44,6 +44,9 @@ pub struct Config {
     /// Whether the container is removed once its process has ended.
     #[serde(default)]
     pub auto_remove: bool,
+    /// The networks the container is on, with the other names it has on each.
+    #[serde(default)]
+    pub networks: BTreeMap<String, Vec<String>>,
 }
 
 /// A container's TCP port published on one of the host's. A host port of 0 takes any free one.
@@ -65,8 +68,9 @@ pub enum Control {
     /// Gives the memory the guest does not use back to the host; answered with a line saying how much.
     Reclaim,
     /// Joins the machine's own process: from then on the connection carries its outputs and finally its exit, as
-    /// frames, and with `stdin` takes its input and terminal size. With `logs` what it said before comes first.
-    Attach { stdin: bool, logs: bool },
+    /// frames, and with `stdin` takes its input and terminal size.
+    /// With `from`, what was said before comes first, from that offset of the log on.
+    Attach { stdin: bool, from: Option<u64> },
     /// Gives the machine's process's terminal a new size.
     Resize { rows: u16, cols: u16 },
     /// Passes a request about files (`Stat`, `Archive` or `Extract`) to the agent; from then on the connection carries
@@ -232,6 +236,7 @@ mod tests {
             stdin: false,
             ports: vec![],
             auto_remove: false,
+            networks: BTreeMap::new(),
         };
         assert_eq!(mac(&config), "fe:ee:dd:cc:bb:aa");
     }

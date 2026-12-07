@@ -1,6 +1,7 @@
 //! kulube: bot computers as small Linux virtual machines.
 
 mod apart;
+mod api;
 mod arch;
 mod args;
 mod attach;
@@ -75,6 +76,7 @@ fn main() {
         Some("image") if rest.first().map(String::as_str) == Some("tag") => listing::tag(&rest[1..]),
         Some("logs") => attach::logs(rest),
         Some("cp") => copy::cp(rest),
+        Some("serve") => api::serve(rest),
         Some("wait") => attach::wait(rest),
         Some("attach") => attach::attach(rest).map(|code| std::process::exit(code)),
         Some("stop") => docker::stop(rest),

@@ -94,6 +94,7 @@ pub fn create_spec(args: &Args) -> Result<Create> {
         stdin: args.has(&["-i", "--interactive"]),
         ports: args.all(&["-p", "--publish"]).iter().map(|p| crate::ports::parse(p)).collect::<Result<_>>()?,
         auto_remove: args.has(&["--rm"]),
+        networks: Default::default(),
     })
 }
 
@@ -121,7 +122,7 @@ pub fn run(args: &[String]) -> Result<i32> {
         println!("{}", config.id);
         return Ok(0);
     }
-    let code = crate::attach::join_main(&config, true)?;
+    let code = crate::attach::join_main(&config, Some(0))?;
     settle(&config);
     Ok(code)
 }
@@ -169,8 +170,9 @@ pub fn start(args: &[String]) -> Result<i32> {
     if args.has(&["-a", "--attach"]) {
         let [name] = args.rest.as_slice() else { bail!("start --attach takes one container") };
         let config = engine::find(name)?;
+        let (_, before) = crate::output::read_from(&config.name, 0)?;
         engine::start(&config)?;
-        return crate::attach::join_main(&config, false);
+        return crate::attach::join_main(&config, Some(before));
     }
     for_each(&args.rest, |name| {
         engine::start(&engine::find(name)?)?;

@@ -177,7 +177,7 @@ fn serve(
             write_request(&mut agent, &request)?;
             relay(client, agent)
         }
-        Control::Attach { stdin, logs } => hub.attach(client, stdin, logs),
+        Control::Attach { stdin, from } => hub.attach(client, stdin, from),
         Control::Resize { rows, cols } => hub.resize(rows, cols),
         Control::Reclaim => {
             let answer = match crate::reclaim::round(machine) {
@@ -273,12 +273,12 @@ impl Hub {
 
     /// Joins a client to the process. What was said before is sent first when asked for, under the same lock as what
     /// comes after, so that nothing is lost or sent twice between the two.
-    fn attach(&self, mut client: UnixStream, stdin: bool, logs: bool) -> Result<()> {
+    fn attach(&self, mut client: UnixStream, stdin: bool, from: Option<u64>) -> Result<()> {
         let _ = client.set_write_timeout(Some(SLOW_CLIENT));
         {
             let mut joined = self.joined.lock().unwrap_or_else(|p| p.into_inner());
-            if logs {
-                let (records, _) = output::read_from(&self.name, 0)?;
+            if let Some(offset) = from {
+                let (records, _) = output::read_from(&self.name, offset)?;
                 for record in records {
                     write_frame(&mut client, record.kind, &record.bytes)?;
                 }

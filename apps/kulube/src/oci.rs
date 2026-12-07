@@ -71,6 +71,8 @@ pub struct Config {
     pub labels: Option<BTreeMap<String, String>>,
     #[serde(default)]
     pub user: Option<String>,
+    #[serde(default)]
+    pub exposed_ports: Option<BTreeMap<String, serde_json::Value>>,
 }
 
 #[derive(Deserialize)]
