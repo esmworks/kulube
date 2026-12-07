@@ -4,13 +4,16 @@
 use crate::guest::Guest;
 use crate::images;
 use crate::{base, disk, initramfs, paths, vm};
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, bail};
 use kulube_protocol::{Exec, Request};
 use std::time::Duration;
 
 pub fn run(args: &[String]) -> Result<()> {
     let name = args.first().context("kulube selftest needs an image")?;
-    let image = images::find(name)?.ok_or_else(|| anyhow!("No such image: {name}"))?;
+    let image = match images::find(name)? {
+        Some(image) => image,
+        None => crate::docker::import(name)?,
+    };
     let scratch = base::tempfile_dir()?;
     let disk = scratch.join(format!("disk.{}", disk::EXT));
     disk::clone(&images::disk_path(&image.id), &disk)?;

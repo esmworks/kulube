@@ -14,6 +14,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, Once};
 use std::time::Duration;
+use windows::Win32::Foundation::E_ACCESSDENIED;
 use windows::Win32::Networking::WinSock::{
     SOCK_STREAM, SOCKADDR, WSADATA, WSAGetLastError, WSAStartup, closesocket, connect, setsockopt, socket,
 };
@@ -90,15 +91,35 @@ pub struct Machine {
     _endpoint: Option<Endpoint>,
 }
 
+/// The service's own refusal of a user who may not run machines.
+const HCS_E_ACCESS_DENIED: u32 = 0x8037_011b;
+
 /// Whether machines are made to run machines of their own, as `KULUBE_NESTED=1` asks.
 fn nested() -> bool {
     std::env::var_os("KULUBE_NESTED").is_some_and(|v| v == "1")
 }
 
 impl Machine {
-    /// Whether the service answers: it is there when the Virtual Machine Platform feature is on.
-    pub fn supported() -> bool {
-        call(|op| unsafe { HcsEnumerateComputeSystems(&HSTRING::from("{}"), op) }).is_ok()
+    /// Whether the service answers, and why not when it does not: it is there when the Virtual Machine Platform
+    /// feature is on, and it answers only administrators.
+    pub fn check() -> Result<()> {
+        match call(|op| unsafe { HcsEnumerateComputeSystems(&HSTRING::from("{}"), op) }) {
+            Ok(_) => Ok(()),
+            Err(why)
+                if [E_ACCESSDENIED.0 as u32, HCS_E_ACCESS_DENIED]
+                    .iter()
+                    .any(|c| why.contains(&format!("{c:#010x}"))) =>
+            {
+                bail!(
+                    "Windows runs virtual machines only for administrators and the Hyper-V Administrators group: run \
+                     kulube as an administrator, or add the user to that group"
+                )
+            }
+            Err(why) => bail!(
+                "this computer cannot run virtual machines: turn on the Virtual Machine Platform feature \
+                 (Enable-WindowsOptionalFeature -Online -FeatureName VirtualMachinePlatform) and restart ({why})"
+            ),
+        }
     }
 
     /// Makes the machine; it is not started.
@@ -356,7 +377,7 @@ fn described(error: &windows::core::Error, document: &str) -> String {
 }
 
 /// An error's message with its code: the service leaves the message empty for some of its errors.
-fn told(error: &windows::core::Error) -> String {
+pub(super) fn told(error: &windows::core::Error) -> String {
     format!("{} ({:#010x})", error.message().trim(), error.code().0 as u32)
 }
 

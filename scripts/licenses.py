@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Writes the licenses of every crate built into kulube and its agent, for the release archive.
 
-Usage: scripts/licenses.py OUTPUT
+Usage: scripts/licenses.py OUTPUT [TARGET...]
+
+The targets are the program's and the agent's (by default the macOS program and the arm64 agent).
 
 Each license text a crate carries (LICENSE*, LICENCE*, COPYING*, NOTICE*, UNLICENSE) is written once, after the
 list of crates that carry it. A crate published without a text takes the one kept in scripts/licenses/ under its
@@ -16,7 +18,7 @@ import pathlib
 import subprocess
 import sys
 
-TARGETS = ["aarch64-apple-darwin", "aarch64-unknown-linux-musl"]
+DEFAULT_TARGETS = ["aarch64-apple-darwin", "aarch64-unknown-linux-musl"]
 NAMES = ("LICENSE", "LICENCE", "COPYING", "NOTICE", "UNLICENSE")
 KEPT = pathlib.Path(__file__).parent / "licenses"
 
@@ -42,10 +44,10 @@ def shipped(target):
 
 
 def main():
-    if len(sys.argv) != 2:
+    if len(sys.argv) < 2:
         sys.exit(__doc__)
     crates = {}
-    for target in TARGETS:
+    for target in sys.argv[2:] or DEFAULT_TARGETS:
         for package in shipped(target):
             crates[(package["name"], package["version"])] = package
     texts, carriers, missing, apache = {}, {}, [], []

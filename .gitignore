@@ -10,3 +10,4 @@
 
 # A built kernel is an output of kernel/make.sh, not a source.
 /kernel/Image
+/kernel/bzImage

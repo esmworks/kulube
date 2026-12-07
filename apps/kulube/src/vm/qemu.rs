@@ -68,13 +68,14 @@ struct Running {
 }
 
 impl Machine {
-    pub fn supported() -> bool {
-        check().is_ok()
+    /// Whether this computer can run machines, and what to do when it cannot.
+    pub fn check() -> Result<()> {
+        requirements().map(|_| ())
     }
 
     /// Makes the machine; it is not started.
     pub fn new(spec: &Spec) -> Result<Machine> {
-        let program = check()?;
+        let program = requirements()?;
         let mut args: Vec<String> =
             ["-nodefaults", "-no-user-config", "-display", "none", "-no-reboot", "-machine", BOARD, "-cpu", "host"]
                 .map(String::from)
@@ -279,13 +280,16 @@ enum Launched {
 }
 
 /// What keeps QEMU from running machines here, as something the person can act on; or the QEMU program to use.
-fn check() -> Result<PathBuf> {
+fn requirements() -> Result<PathBuf> {
     let program = qemu_program().ok_or_else(|| {
         anyhow!(
             "QEMU is not installed: install qemu-system-x86 or qemu-system-arm (Debian, Ubuntu) or qemu-kvm (Fedora), \
              or name the program with KULUBE_QEMU"
         )
     })?;
+    if !program.is_file() {
+        bail!("there is no QEMU at {}", program.display());
+    }
     open_device("/dev/kvm", "the processor's virtualization is off in the firmware, or the kvm module is not loaded")?;
     open_device("/dev/vhost-vsock", "load the vhost_vsock module: sudo modprobe vhost_vsock")?;
     Ok(program)

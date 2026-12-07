@@ -82,7 +82,7 @@ impl Endpoint {
         };
         let why = take(error);
         unsafe { HcnCloseNetwork(network).ok() };
-        made.map_err(|e| anyhow!("the network card was not made: {} {why}", e.message()))?;
+        made.map_err(|e| anyhow!("the network card was not made: {} {why}", super::hcs::told(&e)))?;
         let mut text = PWSTR::null();
         let query = HSTRING::from(r#"{"SchemaVersion":{"Major":2,"Minor":0}}"#);
         let read = unsafe { HcnQueryEndpointProperties(handle, &query, &mut text, None) };
@@ -148,9 +148,10 @@ fn open_or_make_network() -> Result<*mut c_void> {
         let mut error = PWSTR::null();
         let made =
             unsafe { HcnCreateNetwork(&NETWORK, &HSTRING::from(settings.to_string()), &mut network, Some(&mut error)) };
-        why = take(error);
-        if made.is_ok() {
-            return Ok(network);
+        let detail = take(error);
+        match made {
+            Ok(()) => return Ok(network),
+            Err(e) => why = format!("{} {detail}", super::hcs::told(&e)).trim().to_string(),
         }
         // Another machine may have made it in the meantime.
         if let Some(network) = open_network() {

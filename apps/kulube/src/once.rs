@@ -4,13 +4,16 @@
 use crate::guest::{Guest, print};
 use crate::images;
 use crate::{base, disk, initramfs, paths, vm};
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result};
 use kulube_protocol::Exec;
 use std::time::Duration;
 
 pub fn run(args: &[String]) -> Result<i32> {
     let (name, command) = args.split_first().context("kulube run needs an image")?;
-    let image = images::find(name)?.ok_or_else(|| anyhow!("No such image: {name}"))?;
+    let image = match images::find(name)? {
+        Some(image) => image,
+        None => crate::docker::import(name)?,
+    };
     let argv: Vec<String> = if command.is_empty() {
         let config = &image.config;
         config.entrypoint.iter().flatten().chain(config.cmd.iter().flatten()).cloned().collect()

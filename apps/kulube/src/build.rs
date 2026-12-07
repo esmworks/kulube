@@ -136,7 +136,11 @@ fn apply(
             let dest = absolute(&workdir, &substitute(dest, &values));
             for source in sources {
                 let (archive, into) = copy_archive(context, &substitute(source, &values), &dest)?;
-                let script = "mkdir -p \"$1\" && tar -x -p --keep-directory-symlink --no-overwrite-dir -f - -C \"$1\"";
+                // GNU tar keeps a folder that is a link (merged /usr) and the folders it finds; busybox tar, as in
+                // Alpine, knows neither option and keeps both anyway.
+                let script = "mkdir -p \"$1\" && if tar --version 2>/dev/null | grep -q GNU; \
+                              then tar -x -p --keep-directory-symlink --no-overwrite-dir -f - -C \"$1\"; \
+                              else tar -x -p -f - -C \"$1\"; fi";
                 let argv = vec!["/bin/sh".into(), "-c".into(), script.into(), "sh".into(), into];
                 guest.run(exec(argv, config, args, "/"), Some(Box::new(std::io::Cursor::new(archive))))?;
             }

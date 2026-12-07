@@ -72,6 +72,14 @@ impl Machine {
         unsafe { VZVirtualMachine::isSupported() }
     }
 
+    /// Whether this Mac can run machines, and why not when it cannot.
+    pub fn check() -> Result<()> {
+        if !Machine::supported() {
+            bail!("this Mac cannot run virtual machines");
+        }
+        Ok(())
+    }
+
     /// Makes the machine; it is not started.
     pub fn new(spec: &Spec) -> Result<Machine> {
         if !Machine::supported() {

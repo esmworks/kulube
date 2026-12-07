@@ -74,9 +74,7 @@ fn now() -> u64 {
 /// `docker version` fails while docker's daemon is down.
 pub fn version(args: &[String]) -> Result<()> {
     let args = Args::parse(args, &["--format", "-f"])?;
-    if !crate::vm::Machine::supported() {
-        bail!("this computer cannot run virtual machines");
-    }
+    crate::vm::Machine::check()?;
     paths::kernel()?;
     paths::agent()?;
     let version = env!("CARGO_PKG_VERSION");
@@ -206,7 +204,7 @@ pub fn run(args: &[String]) -> Result<()> {
 }
 
 /// An image that was not built here: pulled, made into a disk and kept under its name, as `docker run` pulls.
-fn import(name: &str) -> Result<images::Image> {
+pub fn import(name: &str) -> Result<images::Image> {
     eprintln!("Unable to find image '{name}' locally");
     let base = base::get(name)?;
     let image = images::Image {
