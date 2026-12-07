@@ -158,7 +158,7 @@ fn format_disk(path: &std::path::Path, contents: Option<&Tree>) -> Result<()> {
 }
 
 pub fn tempfile_dir() -> Result<PathBuf> {
-    let dir = paths::home().join("tmp").join(format!("{}-{}", std::process::id(), unique()));
+    let dir = paths::home().join("tmp").join(format!("{}-{}", paths::writer_tag(), unique()));
     std::fs::create_dir_all(&dir)?;
     Ok(dir)
 }

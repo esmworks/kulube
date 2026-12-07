@@ -13,11 +13,11 @@ pub const EXT: &str = "raw";
 #[cfg(windows)]
 pub const EXT: &str = "vhdx";
 
-/// The name a disk is made under before it is complete, `NAME.partial.EXT`: Windows opens a virtual disk only under
-/// its own extension.
+/// A name for a disk to be made under before it is complete, `NAME.partial-WRITER.EXT`, which no other writer uses:
+/// Windows opens a virtual disk only under its own extension.
 pub fn partial(disk: &Path) -> PathBuf {
     let stem = disk.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    disk.with_file_name(format!("{stem}.partial.{EXT}"))
+    disk.with_file_name(format!("{stem}.partial-{}.{EXT}", crate::paths::writer_tag()))
 }
 
 /// Makes an empty disk of `bytes` that takes room only as it is written.

@@ -187,7 +187,7 @@ impl<'a> Client<'a> {
             return Ok(path);
         }
         std::fs::create_dir_all(blobs)?;
-        let partial = blobs.join(format!("{hash}.partial"));
+        let partial = blobs.join(format!("{hash}.partial-{}", crate::paths::writer_tag()));
         let mut response = self.get(&self.url("blobs", digest), None)?;
         let mut reader = response.body_mut().with_config().limit(u64::MAX).reader();
         let mut out = File::create(&partial)?;
@@ -199,7 +199,10 @@ impl<'a> Client<'a> {
                 break;
             }
             hasher.update(&buf[..n]);
-            out.write_all(&buf[..n])?;
+            if let Err(e) = out.write_all(&buf[..n]) {
+                let _ = std::fs::remove_file(&partial);
+                return Err(e.into());
+            }
         }
         out.sync_all()?;
         let got = hex(&hasher.finalize());

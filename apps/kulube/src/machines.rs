@@ -137,7 +137,7 @@ pub fn load(name: &str) -> Result<Option<Config>> {
 pub fn save(config: &Config) -> Result<()> {
     let folder = dir(&config.name);
     std::fs::create_dir_all(&folder)?;
-    let partial = folder.join("machine.json.partial");
+    let partial = folder.join(format!("machine.json.partial-{}", crate::paths::writer_tag()));
     std::fs::write(&partial, serde_json::to_vec_pretty(config)?)?;
     std::fs::rename(partial, folder.join("machine.json"))?;
     Ok(())

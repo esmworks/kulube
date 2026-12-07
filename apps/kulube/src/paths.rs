@@ -86,3 +86,26 @@ pub fn lock() -> Result<std::fs::File> {
     file.lock().context("kulube's lock cannot be taken")?;
     Ok(file)
 }
+
+/// A part for the names of files being written, different for every writer: the process and a count within it, so that
+/// two writers of the same file, in one process or in two, never write over each other's half.
+pub fn writer_tag() -> String {
+    static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    format!("{}-{}", std::process::id(), COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+}
+
+/// Takes a lock of its own for `key`, so that one piece of work at a time is done for it across kulube's processes.
+pub fn lock_for(key: &str) -> Result<std::fs::File> {
+    use sha2::Digest;
+    let folder = home().join("locks");
+    std::fs::create_dir_all(&folder)?;
+    let name: String = sha2::Sha256::digest(key.as_bytes())[..16].iter().map(|b| format!("{b:02x}")).collect();
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(folder.join(name))
+        .context("a lock file cannot be opened")?;
+    file.lock().context("a lock cannot be taken")?;
+    Ok(file)
+}

@@ -47,7 +47,7 @@ pub fn tags() -> Result<BTreeMap<String, String>> {
 }
 
 fn write_atomically(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
-    let partial = path.with_extension("partial");
+    let partial = path.with_extension(format!("partial-{}", crate::paths::writer_tag()));
     std::fs::write(&partial, bytes)?;
     std::fs::rename(&partial, path)?;
     Ok(())
@@ -55,7 +55,7 @@ fn write_atomically(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
 
 /// A tag or an image id in one spelling, docker's short one: `redis:7`, `docker.io/library/redis:7` and
 /// `index.docker.io/library/redis:7` are one image and are kept as `redis:7`; a tag left out is `latest`.
-fn normalize(tag: &str) -> String {
+pub fn normalize(tag: &str) -> String {
     if tag.starts_with("sha256:") {
         return tag.to_string();
     }

@@ -159,6 +159,11 @@ fn make(spec: &Create, id: String, name: &str) -> Result<Config> {
 
 /// An image that was not built here: pulled, made into a disk and kept under its name, as `docker run` pulls.
 pub fn import(name: &str) -> Result<images::Image> {
+    // One pull of an image at a time: a second waits, then takes what the first kept.
+    let _pulling = paths::lock_for(&format!("pull {}", images::normalize(name)))?;
+    if let Some(image) = images::find(name)? {
+        return Ok(image);
+    }
     eprintln!("Unable to find image '{name}' locally");
     let base = base::get(name)?;
     let image = images::Image {
