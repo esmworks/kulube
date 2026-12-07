@@ -169,6 +169,11 @@ fn connect(handle: rune::AppHandle<App>, may_start: bool) {
     std::thread::spawn(move || match server::connect(may_start) {
         Ok((client, started)) => {
             *STARTED.lock().unwrap_or_else(|e| e.into_inner()) = started;
+            // A quit that came while the server was starting found nothing to stop.
+            if rune::quitting() {
+                stop_started_server();
+                return;
+            }
             let live = Live { client, handle: handle.clone() };
             handle.update({
                 let live = live.clone();
@@ -216,7 +221,9 @@ fn main() {
         window = window
             .keep_running()
             .init(move || App { tray, handle: Some(first), ..App::new() })
-            .on_ready(move |_| connect(handle.clone(), true));
+            .on_ready(move |_| connect(handle.clone(), true))
+            // A quit ends the process without returning from `run`, so the server this app started is stopped here.
+            .on_quit(|_, _| stop_started_server());
     }
     window.run();
     stop_started_server();
