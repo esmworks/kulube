@@ -221,7 +221,7 @@ fn as_docker_on_windows(archive: Vec<u8>) -> Result<Vec<u8>> {
         let mut header = entry.header().clone();
         header.set_mode(0o755);
         match entry.link_name()? {
-            Some(target) => out.append_link(&mut header, &path, target.into_owned())?,
+            Some(target) => out.append_link(&mut header, &path, &target)?,
             None => out.append_data(&mut header, &path, entry)?,
         }
     }
