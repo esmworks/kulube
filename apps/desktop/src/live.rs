@@ -319,7 +319,11 @@ impl Live {
                         closer.close();
                         return false;
                     }
-                    s.terminal.opened(exec, input, closer);
+                    if let Some((exec, size)) = s.terminal.opened(exec, input, closer)
+                        && let Some(live) = &s.live
+                    {
+                        live.resize_terminal(exec, size);
+                    }
                     tx.focus("terminal", false);
                     true
                 }

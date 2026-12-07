@@ -3,7 +3,7 @@
 
 use crate::App;
 use crate::terminal::{Ink, State, lines};
-use rune::{El, KeyEvent, TextStyle, Tx, col, text};
+use rune::{El, KeyEvent, TextStyle, Tx, col, row, text};
 use rune_kit::{Button, ButtonVariant, Kit};
 
 /// Room between the pane's edge and the screen's first row and column.
@@ -30,34 +30,38 @@ pub(super) fn terminal(s: &App, k: &Kit, running: bool) -> El {
     }
     match &s.terminal.state {
         State::Idle | State::Opening => words("Opening a shell…"),
-        State::Ended(why) => frame.center().gap(10.0).child(
-            col()
-                .gap(10.0)
-                .items_center()
-                .child(
-                    text(why.clone().unwrap_or_else(|| "The shell ended.".into()))
-                        .font(k.ty.ui)
-                        .color(k.c.text_faint)
-                        .wrap(),
-                )
-                .child(
-                    Button::new("Open again")
-                        .variant(ButtonVariant::Outline)
-                        .on_press(|s: &mut App| s.open_terminal())
-                        .build(k)
-                        .key("terminal-again"),
-                ),
-        ),
-        State::Open => screen(s, k, frame, mono),
+        State::Ended(why) => {
+            col().w_full().grow(1.0).min_h(0.0).gap(10.0).child(screen(s, k, frame, mono, false)).child(
+                row()
+                    .w_full()
+                    .gap(12.0)
+                    .center_y()
+                    .child(
+                        text(why.clone().unwrap_or_else(|| "The shell ended.".into()))
+                            .font(k.ty.ui)
+                            .color(k.c.text_faint)
+                            .wrap(),
+                    )
+                    .child(
+                        Button::new("Open again")
+                            .variant(ButtonVariant::Outline)
+                            .on_press(|s: &mut App| s.open_terminal())
+                            .build(k)
+                            .key("terminal-again"),
+                    ),
+            )
+        }
+        State::Open => screen(s, k, frame, mono, true),
     }
 }
 
-fn screen(s: &App, k: &Kit, frame: El, mono: TextStyle) -> El {
+/// The shell's screen, its cursor drawn while the shell runs.
+fn screen(s: &App, k: &Kit, frame: El, mono: TextStyle, cursor: bool) -> El {
     let ink = Ink { text: k.c.text_base, background: k.c.layer_01, light: k.c.layer_01.luminance() > 0.5 };
     let glyphs = rune::text::primary_extents(mono).map_or(mono.size * 1.2, |(up, down)| (up + down) * mono.size);
     let fill = ((mono.line_height - glyphs) / 2.0).max(0.0);
     let parser = s.terminal.screen.lock().unwrap_or_else(|e| e.into_inner());
-    let rows = lines(parser.screen(), ink, fill);
+    let rows = lines(parser.screen(), ink, fill, cursor);
     drop(parser);
     rows.into_iter().fold(frame, |frame, line| {
         frame.child(

@@ -34,8 +34,10 @@ pub struct Terminal {
     pub size: Option<(u16, u16)>,
     /// Whether a redraw for output already waits, so a flood of output asks for one at a time.
     pub pending: Arc<AtomicBool>,
-    /// Counts the shells begun, so the output of one that was replaced is dropped.
+    /// Counts the shells begun and closed, so what one that was replaced still sends is dropped.
     pub generation: u64,
+    /// The size the shell was asked to start at.
+    asked: Option<(u16, u16)>,
     exec: Option<String>,
     input: Option<Sender<Vec<u8>>>,
     closer: Option<Closer>,
@@ -50,6 +52,7 @@ impl Default for Terminal {
             size: None,
             pending: Arc::new(AtomicBool::new(false)),
             generation: 0,
+            asked: None,
             exec: None,
             input: None,
             closer: None,
@@ -66,7 +69,7 @@ impl Terminal {
     /// Starts over for a shell in container `of` at the pane's size; returns the new shell's generation.
     pub fn begin(&mut self, of: String) -> u64 {
         self.close();
-        self.generation += 1;
+        self.asked = self.size;
         self.of = Some(of);
         self.state = State::Opening;
         self.screen = Arc::new(Mutex::new(parser(self.size.unwrap_or((24, 80)))));
@@ -74,12 +77,15 @@ impl Terminal {
         self.generation
     }
 
-    /// The shell answered: what it is called, where its input goes and what ends it.
-    pub fn opened(&mut self, exec: String, input: Sender<Vec<u8>>, closer: Closer) {
+    /// The shell answered: what it is called, where its input goes and what ends it. Returns the size to tell it
+    /// when the pane was resized while it was starting.
+    pub fn opened(&mut self, exec: String, input: Sender<Vec<u8>>, closer: Closer) -> Option<(String, (u16, u16))> {
+        let resized = self.size.filter(|size| Some(*size) != self.asked).map(|size| (exec.clone(), size));
         self.exec = Some(exec);
         self.input = Some(input);
         self.closer = Some(closer);
         self.state = State::Open;
+        resized
     }
 
     pub fn ended(&mut self, why: Option<String>) {
@@ -89,8 +95,10 @@ impl Terminal {
         self.state = State::Ended(why);
     }
 
-    /// Ends the shell, which exits once its input is gone.
+    /// Ends the shell, which exits once its input is gone. What it still sends after is dropped: it is no longer the
+    /// app's shell, whichever container the terminal shows next.
     pub fn close(&mut self) {
+        self.generation += 1;
         if let Some(closer) = self.closer.take() {
             closer.close();
         }
@@ -301,11 +309,11 @@ struct Style {
     underline: bool,
 }
 
-/// The visible rows of `screen`, the cursor drawn as a block where the program shows it. `fill_height` pads each
-/// background to fill its row, so backgrounds of rows that touch meet.
-pub fn lines(screen: &vt100::Screen, ink: Ink, fill_height: f32) -> Vec<Line> {
+/// The visible rows of `screen`, with the cursor drawn as a block where the program shows it when `cursor`.
+/// `fill_height` pads each background to fill its row, so backgrounds of rows that touch meet.
+pub fn lines(screen: &vt100::Screen, ink: Ink, fill_height: f32, cursor: bool) -> Vec<Line> {
     let (rows, cols) = screen.size();
-    let cursor = (!screen.hide_cursor() && screen.scrollback() == 0).then(|| screen.cursor_position());
+    let cursor = (cursor && !screen.hide_cursor() && screen.scrollback() == 0).then(|| screen.cursor_position());
     (0..rows.get())
         .map(|row| {
             let mut text = String::new();
@@ -480,11 +488,22 @@ mod tests {
     }
 
     #[test]
+    fn a_closed_shell_is_never_taken_for_the_next() {
+        let mut terminal = Terminal::default();
+        let first = terminal.begin("a".into());
+        terminal.close();
+        assert_ne!(terminal.generation, first, "what the closed shell sends after is dropped");
+        let second = terminal.begin("b".into());
+        assert_ne!(second, first);
+        assert_eq!(terminal.state, State::Opening);
+    }
+
+    #[test]
     fn a_screen_becomes_rows_of_styled_text() {
         let mut parser = parser((3, 20));
         parser.process(b"plain \x1b[31mred\x1b[0m\r\n\x1b[7minverse\x1b[0m\r\n$ ");
         let ink = Ink { text: rgb(255, 255, 255), background: rgb(0, 0, 0), light: false };
-        let rows = lines(parser.screen(), ink, 2.0);
+        let rows = lines(parser.screen(), ink, 2.0, true);
         assert_eq!(rows[0].text, "plain red");
         assert_eq!(rows[0].spans.len(), 1);
         assert_eq!((rows[0].spans[0].start, rows[0].spans[0].end), (6, 9));
