@@ -161,11 +161,33 @@ pub fn online(config: &Config) -> bool {
 }
 
 /// Tells the running machine whether it may reach the internet now; nothing to do when it is not running.
+/// A machine with no network card has nothing to switch.
 pub fn apply_internet(config: &Config) -> Result<()> {
+    if !config.network {
+        return Ok(());
+    }
+    ask(config, &Control::Internet { on: online(config) })
+}
+
+/// Has the running machine's guest write what it holds to its disks; nothing to do when it is not running.
+pub fn sync(config: &Config) -> Result<()> {
+    ask(config, &Control::Sync)
+}
+
+/// Sends the running machine a control answered with an empty line once done or a line saying why not.
+fn ask(config: &Config, control: &Control) -> Result<()> {
     let Some(mut stream) = connect(config) else { return Ok(()) };
-    send(&mut stream, &Control::Internet { on: online(config) })?;
+    send(&mut stream, control)?;
+    done(stream)
+}
+
+/// Reads a control's answer. A machine process from an older kulube closes the connection on a control it does not
+/// know, without a word: that is not done.
+fn done(stream: UnixStream) -> Result<()> {
     let mut answer = String::new();
-    std::io::BufReader::new(stream).read_line(&mut answer)?;
+    if std::io::BufReader::new(stream).read_line(&mut answer)? == 0 {
+        bail!("the container's machine was started by an older kulube: restart the container first");
+    }
     match answer.trim() {
         "" => Ok(()),
         why => bail!("{why}"),
@@ -305,6 +327,20 @@ mod tests {
             offline: false,
         };
         assert_eq!(mac(&config), "fe:ee:dd:cc:bb:aa");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_control_closed_without_an_answer_is_not_done() {
+        let (ours, theirs) = UnixStream::pair().unwrap();
+        drop(theirs);
+        assert!(done(ours).unwrap_err().to_string().contains("older kulube"));
+        let (ours, mut theirs) = UnixStream::pair().unwrap();
+        theirs.write_all(b"\n").unwrap();
+        assert!(done(ours).is_ok());
+        let (ours, mut theirs) = UnixStream::pair().unwrap();
+        theirs.write_all(b"no card\n").unwrap();
+        assert_eq!(done(ours).unwrap_err().to_string(), "no card");
     }
 
     #[test]

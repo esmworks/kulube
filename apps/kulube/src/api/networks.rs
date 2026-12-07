@@ -211,7 +211,10 @@ fn change(r: &Request, c: &mut Connection, id: &str, join: bool) -> Result<After
     }
     machines::save(&config)?;
     crate::neighbors::changed();
-    machines::apply_internet(&config)?;
+    // The container is on its networks either way; that its internet follows them is said in the log when it cannot.
+    if let Err(e) = machines::apply_internet(&config) {
+        eprintln!("kulube: {}'s internet does not follow its networks: {e:#}", config.name);
+    }
     c.empty(200)?;
     Ok(After::KeepOpen)
 }
@@ -231,8 +234,8 @@ pub fn internet(c: &mut Connection, r: &Request, id: &str) -> Result<After> {
     let on = body.get("On").and_then(Value::as_bool).context("On is missing")?;
     let mut config = engine::find(id)?;
     config.offline = !on;
-    machines::save(&config)?;
     machines::apply_internet(&config)?;
+    machines::save(&config)?;
     c.json_answer(200, &json!({ "Switch": on, "Reaches": machines::online(&config) }))?;
     Ok(After::KeepOpen)
 }

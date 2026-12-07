@@ -180,6 +180,15 @@ impl Live {
                     true
                 });
             }
+            // A stream that ends while the container runs (the server restarted) is followed again at the next list.
+            handle.update_if(move |s, _| {
+                if s.watch.generation != generation {
+                    return false;
+                }
+                s.watch.closer = None;
+                s.watch.usage = None;
+                true
+            });
         });
         Some(closer)
     }

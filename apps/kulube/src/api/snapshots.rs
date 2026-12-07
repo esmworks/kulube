@@ -3,12 +3,11 @@
 
 use super::After;
 use super::http::{Connection, Request};
-use crate::machines::{self, Config, Control};
+use crate::machines::{self, Config};
 use crate::{disk, engine};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::io::BufRead;
 use std::path::PathBuf;
 
 #[derive(Serialize, Deserialize)]
@@ -37,6 +36,10 @@ fn all(config: &Config) -> Result<Vec<Record>> {
         Err(e) => return Err(e.into()),
     };
     for entry in entries.flatten() {
+        // A snapshot being taken is in a folder whose name starts with a dot until it is whole.
+        if entry.file_name().to_string_lossy().starts_with('.') {
+            continue;
+        }
         if let Ok(bytes) = std::fs::read(entry.path().join("snapshot.json"))
             && let Ok(record) = serde_json::from_slice::<Record>(&bytes)
         {
@@ -58,18 +61,6 @@ pub fn list(c: &mut Connection, id: &str) -> Result<After> {
     Ok(After::KeepOpen)
 }
 
-/// Has the running machine's guest write what it holds to its disks, so that a copy taken next is what it last wrote.
-fn settle(config: &Config) -> Result<()> {
-    let Some(mut stream) = machines::connect(config) else { return Ok(()) };
-    machines::send(&mut stream, &Control::Sync)?;
-    let mut answer = String::new();
-    std::io::BufReader::new(stream).read_line(&mut answer)?;
-    match answer.trim() {
-        "" => Ok(()),
-        why => anyhow::bail!("{why}"),
-    }
-}
-
 pub fn take(c: &mut Connection, r: &Request, id: &str) -> Result<After> {
     let body = c.json(r)?;
     let config = engine::find(id)?;
@@ -88,7 +79,7 @@ pub fn take(c: &mut Connection, r: &Request, id: &str) -> Result<After> {
         return Ok(After::KeepOpen);
     }
     if running {
-        settle(&config).context("the container's disk could not be settled for its snapshot")?;
+        machines::sync(&config).context("the container's disk could not be settled for its snapshot")?;
     }
     let partial = dir(&config).join(format!(".{name}.partial-{}", crate::paths::writer_tag()));
     std::fs::create_dir_all(&partial)?;
