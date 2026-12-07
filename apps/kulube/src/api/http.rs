@@ -55,6 +55,8 @@ pub struct Connection {
     pub writer: UnixStream,
     /// Whether an answer to the current request has begun: an error after that cannot be answered any more.
     pub started: bool,
+    /// Whether a handler took the current request's body, all or part of it: then what is left of it is unknown.
+    body_taken: bool,
 }
 
 impl Connection {
@@ -63,12 +65,14 @@ impl Connection {
             writer: stream.try_clone()?,
             reader: BufReader::with_capacity(64 << 10, stream),
             started: false,
+            body_taken: false,
         })
     }
 
     /// The next request's head, or `None` when the client closed the connection between requests.
     pub fn next(&mut self) -> Result<Option<Request>> {
         self.started = false;
+        self.body_taken = false;
         let mut head = Vec::new();
         loop {
             let mut line = Vec::new();
@@ -113,6 +117,11 @@ impl Connection {
         Ok(body)
     }
 
+    /// Whether a handler took the current request's body.
+    pub fn body_taken(&self) -> bool {
+        self.body_taken
+    }
+
     /// The request's body as JSON; `null` when there is none.
     pub fn json(&mut self, request: &Request) -> Result<Value> {
         let body = self.body(request)?;
@@ -124,6 +133,7 @@ impl Connection {
 
     /// The request's body as a stream, ending where the body ends.
     pub fn body_reader<'a>(&'a mut self, request: &Request) -> Box<dyn Read + 'a> {
+        self.body_taken = true;
         if request.chunked() {
             Box::new(Chunked { inner: &mut self.reader, left: 0, done: false })
         } else {

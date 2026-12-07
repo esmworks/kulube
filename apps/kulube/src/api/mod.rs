@@ -99,9 +99,17 @@ fn connection(stream: UnixStream) -> Result<()> {
                 if status == 500 {
                     eprintln!("kulube: {} {}: {message}", request.method, request.path);
                 }
-                // The body the client sent is still unread; reading it keeps the connection usable.
-                let _ = connection.body(&request);
+                // A body the handler did not take is read past, which keeps the connection usable. One it took may be
+                // only partly read, and reading on would wait for bytes that never come, so the connection ends after
+                // the answer.
+                let taken = connection.body_taken();
+                if !taken {
+                    let _ = connection.body(&request);
+                }
                 connection.error(status, &message)?;
+                if taken {
+                    return Ok(());
+                }
             }
         }
     }
