@@ -1,15 +1,16 @@
 # kulube
 
 Runs each container in a Linux virtual machine of its own, on macOS, Windows and Linux. A container shares no
-kernel, files or processes with the host or with the other containers: it has its own network card behind NAT, and
-reaches another container only through a network the two share. That makes it a place for code you do not trust,
+kernel, files or processes with the host or with the other containers; it has its own network card behind NAT. On
+macOS it reaches another container only through a network the two share (on Windows the machines are on one NAT
+network and can reach each other's addresses). That makes it a place for code you do not trust,
 such as what an AI agent writes, and it is small enough to ship inside another program, which then needs no
 container engine installed.
 
 It speaks docker. The `kulube` command takes docker's verbs (`run [-d] [-it] [--rm] [-p]`, `create`, `start`,
 `stop`, `rm`, `ps`, `logs [-f]`, `exec [-it]`, `cp`, `wait`, `attach`, `inspect`, `images`, `tag`, `rmi`,
-`build`, `volume`), and `kulube serve` answers docker's Engine API on a local socket, so the `docker` command line,
-compose and the libraries that talk to docker's daemon work with it unchanged.
+`build`, `volume`), and `kulube serve` answers docker's Engine API on a local socket, so the `docker` command line and
+compose work with it, with the differences listed below.
 
 | Host | Hypervisor | Needs |
 | --- | --- | --- |
@@ -62,7 +63,8 @@ it. What differs from docker:
 - **Networks.** A container on a named network (compose makes one per project) gets an address in 10.89.0.0/16,
   and the containers on the same network reach it by its name, its aliases (compose's service names) or that
   address. TCP only for now: no UDP between containers, and no IPv6. As with docker, the default `bridge` network
-  gives no names. Containers that share no network cannot reach each other.
+  gives no names. Through kulube, containers that share no network cannot reach each other; on Windows their
+network cards still can (see above).
 - **Windows.** Whether the docker command line there reaches the socket (it expects a named pipe) has not been
   tried.
 

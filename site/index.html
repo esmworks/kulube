@@ -154,7 +154,7 @@ footer a { color: var(--muted); }
   <div class="hero">
     <div class="wrap">
       <h1>Every container in a virtual machine of its own</h1>
-      <p class="lead">kulube runs each container as a Linux virtual machine on macOS, Windows and Linux, so code you do not trust shares no kernel, files or processes with your computer or with the other containers. The docker command line, compose and docker's libraries work with it unchanged, and it is small enough to ship inside your own program.</p>
+      <p class="lead">kulube runs each container as a Linux virtual machine on macOS, Windows and Linux, so code you do not trust shares no kernel, files or processes with your computer or with the other containers. The docker command line and compose work with it, and it is small enough to ship inside your own program.</p>
       <div class="actions">
         <a class="button primary" href="#install">Install with npm</a>
         <a class="button" href="https://github.com/esmworks/kulube/releases">Download a release</a>
@@ -176,7 +176,7 @@ footer a { color: var(--muted); }
         </div>
         <div class="card">
           <h3>Speaks docker</h3>
-          <p>It takes docker's commands and serves docker's Engine API on a local socket, so the tools and code written for docker run unchanged when pointed at it.</p>
+          <p>It takes docker's commands and serves docker's Engine API on a local socket, so the docker command line and compose work when pointed at it.</p>
         </div>
         <div class="card">
           <h3>The system's own hypervisor</h3>
@@ -193,7 +193,7 @@ footer a { color: var(--muted); }
   <section id="commands">
     <div class="wrap">
       <h2>Use it with docker's tools</h2>
-      <p>The <code>kulube</code> command takes docker's verbs itself. To use the docker command line, compose or a library that talks to docker's daemon, serve the Engine API and point <code>DOCKER_HOST</code> at it.</p>
+      <p>The <code>kulube</code> command takes docker's verbs itself. To use the docker command line or compose, serve the Engine API and point <code>DOCKER_HOST</code> at it.</p>
       <div class="commands">
         <code>run -d -it --rm -p</code><code>create</code><code>start</code><code>stop</code><code>rm</code><code>ps</code><code>logs -f</code><code>exec -it</code><code>cp</code><code>wait</code><code>attach</code><code>inspect</code><code>images</code><code>tag</code><code>rmi</code><code>build</code><code>volume</code>
       </div>

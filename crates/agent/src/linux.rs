@@ -226,13 +226,15 @@ fn machine_files(new: &str, options: &Options) -> io::Result<()> {
     Ok(())
 }
 
-/// The open files a process may hold, as a docker container starts with: servers such as redis and databases ask for
-/// many more than the kernel's default of 1024 and cannot raise the limit themselves.
-const OPEN_FILES: libc::rlim_t = 1_048_576;
+/// How many open files a process may raise its own limit to. Servers such as redis and databases raise it to what they
+/// need, which the kernel's ceiling of 4096 does not allow; the limit itself stays at the usual 1024, since programs
+/// that close every descriptor up to it would slow down with a high one.
+const OPEN_FILES_CEILING: libc::rlim_t = 1_048_576;
+const OPEN_FILES: libc::rlim_t = 1024;
 
-/// Raises the open files limit for the agent, which every process of the machine inherits.
+/// Raises the ceiling of the open files limit for the agent, which every process of the machine inherits.
 fn raise_open_files() {
-    let limit = libc::rlimit { rlim_cur: OPEN_FILES, rlim_max: OPEN_FILES };
+    let limit = libc::rlimit { rlim_cur: OPEN_FILES, rlim_max: OPEN_FILES_CEILING };
     if unsafe { libc::setrlimit(libc::RLIMIT_NOFILE, &limit) } != 0 {
         eprintln!("kulube-agent: the open files limit is not raised: {}", io::Error::last_os_error());
     }
