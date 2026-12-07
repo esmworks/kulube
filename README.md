@@ -24,6 +24,19 @@ The guest is the same everywhere: the agent and a kernel built for the host's pr
   is missing; `kulube version` says which is wanting. `KULUBE_QEMU` names another QEMU program. Disks are sparse raw
   files, copied with reflinks where the file system has them (Btrfs, XFS).
 
+## Installing
+
+```sh
+npm install -g kulube
+kulube run-once alpine:3.20 uname -a
+```
+
+npm installs the program for this computer (`@kulube/darwin-arm64`, `@kulube/linux-x64`, `@kulube/linux-arm64` or
+`@kulube/win32-x64`) with the agent and the kernel beside it. The same files are in each
+[release](https://github.com/esmworks/kulube/releases) as an archive; put the files of its folder in `bin` in the data folder (below).
+macOS stops a downloaded archive's program, which is signed ad hoc and not notarized, until `xattr -d
+com.apple.quarantine kulube` is run on it; a program npm installed carries no such mark.
+
 ## Parts
 
 - `apps/kulube`: the program. It pulls images, builds them from a Dockerfile, keeps machines with their disks, and
@@ -60,6 +73,10 @@ the agent and the kernel side by side, the kernel's configuration, and the licen
 `windows-amd64`; for all but macOS, `KULUBE_PROGRAM` names the program built on that system. On macOS it signs ad hoc
 unless `KULUBE_SIGN_IDENTITY` names a Developer ID; Gatekeeper stops a downloaded program that is not signed with a
 Developer ID and notarized.
+
+`scripts/npm.sh` makes the npm packages from those unpacked archives in `dist/npm`: one per platform, and `kulube`,
+which runs the one npm installed. Publish the platform packages first (`npm publish --access public` in each folder),
+then `kulube`.
 
 An archive is installed by unpacking it into `bin` in the data folder (`bin/kulube`, `bin/kulube.exe` on Windows),
 where programs that use kulube in place of docker look for it when it is not on `PATH`.
