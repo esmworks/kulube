@@ -44,6 +44,10 @@ pub enum Confirm {
     Image(String),
     Volume(String),
     Network(String),
+    /// Putting container `.0` back to its snapshot `.1`.
+    Restore(String, String),
+    /// Removing container `.0`'s snapshot `.1`.
+    Snapshot(String, String),
 }
 
 /// The pull dialog.
@@ -123,7 +127,15 @@ impl App {
         let Some(live) = self.live.clone() else { return };
         self.notice = None;
         match what {
-            Confirm::Container(id) => self.run(id, crate::live::Action::Remove),
+            Confirm::Container(id) => {
+                // A container removed by a person is not kept on screen as one gone by itself is.
+                if self.selected.as_ref() == Some(&id) {
+                    self.selected = None;
+                    self.departed = None;
+                }
+                self.run(id, crate::live::Action::Remove)
+            }
+            what @ (Confirm::Restore(..) | Confirm::Snapshot(..)) => self.confirm_snapshot(what),
             Confirm::Image(id) => {
                 self.working.insert(format!("image/{id}"));
                 live.remove("images", id);

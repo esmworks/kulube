@@ -3,6 +3,7 @@
 
 mod containers;
 mod dialogs;
+mod snapshots;
 mod terminal;
 mod things;
 

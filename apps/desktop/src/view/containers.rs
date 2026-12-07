@@ -1,15 +1,17 @@
 //! The containers place: the list grouped by compose project, and the chosen container's state, ports, controls and
 //! followed log or shell.
 
+use super::snapshots::snapshots;
 use super::terminal::terminal;
 use super::{fact, message, pane, tool};
-use crate::App;
 use crate::client::Kind;
 use crate::live::Action;
 use crate::model::{Container, groups};
+use crate::resources::size;
+use crate::{App, Tab};
 use rune::{Color, El, GrowthSpec, ScrollSpec, col, el, row, text};
 use rune_kit::shell::{SidebarRow, SidebarSection, Toolbar};
-use rune_kit::{Kit, SegmentedControl};
+use rune_kit::{Kit, SegmentedControl, Switch};
 use std::borrow::Cow;
 
 /// A small round mark of a container's state: green while it runs, grey when it does not, amber while an action is
@@ -53,6 +55,9 @@ pub(super) fn sections(s: &App, k: &Kit) -> Vec<SidebarSection> {
 }
 
 pub(super) fn pane_and_toolbar(s: &App, k: &Kit) -> (El, Toolbar) {
+    if let Some(gone) = s.departed.as_ref().filter(|d| s.selected.as_ref() == Some(&d.id)) {
+        return (departed(s, gone, k), Toolbar::new().title(gone.name.as_str()));
+    }
     let Some(c) = s.chosen() else {
         let main = if s.containers.is_empty() {
             no_containers(s, k)
@@ -106,20 +111,70 @@ fn container(s: &App, c: &Container, k: &Kit) -> El {
         });
         facts = facts.child(col().gap(2.0).child(text("Ports").font(k.ty.small).color(k.c.text_faint)).child(links));
     }
-    let tabs = SegmentedControl::new(&["Logs", "Terminal"], Some(usize::from(s.show_terminal)))
+    if let Some(usage) = s.watch.usage.filter(|_| c.running() && s.watch.of.as_ref() == Some(&c.id)) {
+        let cpu = usage.cpu.map_or_else(|| "…".to_string(), |share| format!("{share:.0}%"));
+        facts = facts
+            .child(fact(k, "Memory", format!("{} of {}", size(usage.memory), size(usage.limit))))
+            .child(fact(k, "CPU", cpu));
+    }
+    if let Some(internet) = internet(s, c, k) {
+        facts = facts.child(internet);
+    }
+    const TABS: [Tab; 3] = [Tab::Logs, Tab::Terminal, Tab::Snapshots];
+    let current = TABS.iter().position(|t| *t == s.tab);
+    let tabs = SegmentedControl::new(&["Logs", "Terminal", "Snapshots"], current)
         .label("Show")
         .as_tabs()
         .fit()
         .on_pick(|s: &mut App, i, tx| {
-            s.show(i == 1);
-            if i == 1 {
+            let tab = TABS[i.min(TABS.len() - 1)];
+            s.show(tab);
+            if tab == Tab::Terminal {
                 tx.focus("terminal", false);
             }
         })
         .build(k);
     let tabs = row().key("show").child(tabs);
-    let body = if s.show_terminal { terminal(s, k, c.running()) } else { log(s, k) };
+    let body = match s.tab {
+        Tab::Logs => log(s, k),
+        Tab::Terminal => terminal(s, k, c.running()),
+        Tab::Snapshots => snapshots(s, c, k),
+    };
     pane(s, k, "container").child(facts).child(tabs).child(body)
+}
+
+/// The container's internet switch, or that it has no network; nothing from a server without the switch.
+fn internet(s: &App, c: &Container, k: &Kit) -> Option<El> {
+    let state = c.internet?;
+    let name = text("Internet").font(k.ty.small).color(k.c.text_faint);
+    if c.networks.is_empty() {
+        return Some(fact(k, "Internet", "No network".into()));
+    }
+    let working = s.working.contains(&format!("internet/{}", c.id));
+    let words = match (state.switch, state.reaches) {
+        _ if working => "Switching…",
+        (true, true) => "On",
+        (true, false) => "Its networks are internal",
+        (false, _) => "Off",
+    };
+    let mut switch = Switch::new(state.switch).label(words);
+    if !working {
+        let id = c.id.clone();
+        switch = switch.on_toggle(move |s: &mut App| s.set_internet(id.clone(), !state.switch));
+    }
+    Some(col().gap(2.0).child(name).child(switch.build(k).key("internet")))
+}
+
+/// A container gone by itself, as it was removed when it stopped: what it was and what it said.
+fn departed(s: &App, c: &Container, k: &Kit) -> El {
+    let facts = row()
+        .key("facts")
+        .w_full()
+        .gap(32.0)
+        .child(fact(k, "State", "Ended and removed".into()))
+        .child(fact(k, "Image", c.image.clone()))
+        .child(fact(k, "ID", c.id.chars().take(12).collect()));
+    pane(s, k, "container").child(facts).child(log(s, k))
 }
 
 fn log(s: &App, k: &Kit) -> El {

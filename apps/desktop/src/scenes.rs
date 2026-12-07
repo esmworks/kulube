@@ -29,6 +29,12 @@ pub const ALL: &[Scene] = &[
     ("new-network", new_network),
     ("terminal", terminal),
     ("terminal-ended", terminal_ended),
+    ("usage", usage),
+    ("internet-off", internet_off),
+    ("snapshots", snapshots),
+    ("snapshot-restore", snapshot_restore),
+    ("run-untrusted", run_untrusted),
+    ("departed", departed),
 ];
 
 fn made_up(name: &str, project: Option<&str>, service: Option<&str>, running: bool, ports: &[(u16, u16)]) -> Container {
@@ -45,6 +51,7 @@ fn made_up(name: &str, project: Option<&str>, service: Option<&str>, running: bo
         image_id: String::new(),
         volumes: Vec::new(),
         networks: Vec::new(),
+        internet: Some(crate::model::Internet { switch: true, reaches: true }),
     }
 }
 
@@ -200,7 +207,7 @@ fn down(s: &mut App) {
 
 fn terminal(s: &mut App) {
     list(s);
-    s.show_terminal = true;
+    s.tab = crate::Tab::Terminal;
     s.terminal.of = s.selected.clone();
     s.terminal.state = State::Open;
     let shown = "root@shop-web-1:/# ls --color /\r\n\x1b[34mbin\x1b[0m  \x1b[34metc\x1b[0m  \x1b[34mhome\x1b[0m  \
@@ -211,7 +218,52 @@ fn terminal(s: &mut App) {
 
 fn terminal_ended(s: &mut App) {
     list(s);
-    s.show_terminal = true;
+    s.tab = crate::Tab::Terminal;
     s.terminal.of = s.selected.clone();
     s.terminal.state = State::Ended(None);
+}
+
+fn usage(s: &mut App) {
+    list(s);
+    s.watch.of = s.selected.clone();
+    s.watch.usage = Some(crate::machine::Usage { memory: 187_400_000, limit: 2_080_000_000, cpu: Some(12.4) });
+}
+
+fn internet_off(s: &mut App) {
+    usage(s);
+    s.containers[0].internet = Some(crate::model::Internet { switch: false, reaches: false });
+}
+
+fn snapshots(s: &mut App) {
+    list(s);
+    s.tab = crate::Tab::Snapshots;
+    s.selected = Some(s.containers[2].id.clone());
+    let made = now();
+    s.snapshots.of = s.selected.clone();
+    s.snapshots.list = Some(vec![
+        crate::machine::Snapshot { name: "snapshot-2".into(), created: made - 240 },
+        crate::machine::Snapshot { name: "snapshot-1".into(), created: made - 3 * 86400 },
+    ]);
+}
+
+fn snapshot_restore(s: &mut App) {
+    snapshots(s);
+    s.confirm = Some(Confirm::Restore(s.containers[2].id.clone(), "snapshot-2".into()));
+}
+
+fn run_untrusted(s: &mut App) {
+    run(s);
+    if let Some(form) = &mut s.run_form {
+        form.set_untrusted(true);
+    }
+}
+
+fn departed(s: &mut App) {
+    list(s);
+    let gone = s.containers.remove(2);
+    s.selected = Some(gone.id.clone());
+    s.logs.begin(Some(gone.id.clone()));
+    s.logs.push(Kind::Out, b"Running the tests\n42 passed in 3.1s\n");
+    s.logs.end();
+    s.departed = Some(gone);
 }

@@ -66,22 +66,38 @@ fn buttons(k: &Kit, key: &str, error: Option<&str>, go: (&str, bool), cancel: fn
 }
 
 fn confirm(s: &App, what: &Confirm, k: &Kit, layer: &mut Vec<El>) {
-    let (title, words) = match what {
+    let named = |id: &str| s.containers.iter().find(|c| c.id == id).map_or(id.to_string(), |c| c.name.clone());
+    let (title, words, go) = match what {
         Confirm::Container(id) => {
             let name = s.containers.iter().find(|c| &c.id == id).map_or(id.as_str(), |c| c.name.as_str());
             (
                 format!("Remove {name}?"),
                 "Its machine and its disk are deleted; named volumes stay. This cannot be undone.",
+                "Remove",
             )
         }
         Confirm::Image(id) => {
             let name = s.images.iter().find(|i| &i.id == id).map_or_else(|| short_id(id), |i| i.name());
-            (format!("Remove {name}?"), "The image and all its tags are deleted; it can be pulled again.")
+            (format!("Remove {name}?"), "The image and all its tags are deleted; it can be pulled again.", "Remove")
         }
-        Confirm::Volume(name) => {
-            (format!("Remove {name}?"), "The volume's disk and all the data on it are deleted. This cannot be undone.")
+        Confirm::Volume(name) => (
+            format!("Remove {name}?"),
+            "The volume's disk and all the data on it are deleted. This cannot be undone.",
+            "Remove",
+        ),
+        Confirm::Network(name) => {
+            (format!("Remove {name}?"), "The network is deleted; it can be made again.", "Remove")
         }
-        Confirm::Network(name) => (format!("Remove {name}?"), "The network is deleted; it can be made again."),
+        Confirm::Restore(id, snapshot) => (
+            format!("Put {} back to {snapshot}?", named(id)),
+            "Its disk becomes the snapshot's, and what changed on it since is lost. Its volumes stay as they are.",
+            "Put back",
+        ),
+        Confirm::Snapshot(id, snapshot) => (
+            format!("Remove {snapshot} of {}?", named(id)),
+            "The snapshot is deleted. The container stays as it is.",
+            "Remove",
+        ),
     };
     Dialog::new("remove", title)
         .open(true)
@@ -103,7 +119,7 @@ fn confirm(s: &App, what: &Confirm, k: &Kit, layer: &mut Vec<El>) {
                         .key("remove-cancel"),
                 )
                 .child(
-                    Button::new("Remove")
+                    Button::new(go)
                         .variant(ButtonVariant::Danger)
                         .on_press(|s: &mut App| s.confirm())
                         .build(k)
@@ -246,11 +262,23 @@ fn run(s: &App, form: &RunForm, k: &Kit, layer: &mut Vec<El>) {
         })
         .build(k, &mut popups);
     let network = labeled(k, "Network", network);
+    let untrusted = Switch::new(form.untrusted())
+        .label("Untrusted code")
+        .description("No network and no internet, 1 GB of memory unless set below, and removed when it stops.")
+        .on_toggle(|s: &mut App| {
+            if let Some(form) = &mut s.run_form {
+                let on = !form.untrusted();
+                form.set_untrusted(on);
+            }
+        })
+        .build(k)
+        .key("run-untrusted");
     let body = col()
         .w_full()
         .gap(12.0)
         .px(SIDE)
         .pb(SIDE)
+        .child(untrusted)
         .child(
             row()
                 .w_full()
@@ -270,6 +298,17 @@ fn run(s: &App, form: &RunForm, k: &Kit, layer: &mut Vec<El>) {
         )
         .child(lines("Environment", "env", &form.env, "KEY=value", edit!(env)))
         .child(network)
+        .child(
+            Switch::new(!form.no_internet)
+                .label("Reach the internet")
+                .on_toggle(|s: &mut App| {
+                    if let Some(form) = &mut s.run_form {
+                        form.no_internet = !form.no_internet;
+                    }
+                })
+                .build(k)
+                .key("run-internet"),
+        )
         .child(
             Switch::new(form.remove_when_stopped)
                 .label("Remove the container when it stops")

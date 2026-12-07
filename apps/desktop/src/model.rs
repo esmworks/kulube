@@ -21,6 +21,14 @@ pub struct Container {
     pub volumes: Vec<String>,
     /// The networks it is on.
     pub networks: Vec<String>,
+    /// Its internet switch, and whether it reaches the internet now; `None` from a server that has no switch.
+    pub internet: Option<Internet>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Internet {
+    pub switch: bool,
+    pub reaches: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -85,6 +93,12 @@ impl Container {
             created: value.get("Created").and_then(Value::as_i64).unwrap_or(0),
             volumes,
             networks,
+            internet: value.get("Internet").and_then(|i| {
+                Some(Internet {
+                    switch: i.get("Switch").and_then(Value::as_bool)?,
+                    reaches: i.get("Reaches").and_then(Value::as_bool)?,
+                })
+            }),
         })
     }
 

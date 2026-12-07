@@ -5,6 +5,7 @@
 mod client;
 mod live;
 mod logs;
+mod machine;
 mod model;
 mod places;
 mod resources;
@@ -24,6 +25,14 @@ use rune_kit::shell::PaneState;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Mutex;
+
+/// What the chosen container's pane shows below its facts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tab {
+    Logs,
+    Terminal,
+    Snapshots,
+}
 
 /// Whether the app reaches the server.
 pub enum Engine {
@@ -63,9 +72,13 @@ pub struct App {
     /// What a text field edits when its dialog has just closed.
     pub spare: rune::TextEdit,
     pub logs: logs::Logs,
-    /// Whether the chosen container's pane shows its shell rather than its log.
-    pub show_terminal: bool,
+    pub tab: Tab,
     pub terminal: terminal::Terminal,
+    pub watch: machine::Watch,
+    pub snapshots: machine::Snapshots,
+    /// The chosen container as it last was, once it is gone by itself (removed when it stopped): its pane stays, with
+    /// its log, until another is chosen.
+    pub departed: Option<Container>,
     pub sidebar: PaneState,
     live: Option<Live>,
     log_closer: Option<client::Closer>,
@@ -102,8 +115,11 @@ impl App {
             run_form: None,
             spare: rune::TextEdit::default(),
             logs: logs::Logs::default(),
-            show_terminal: false,
+            tab: Tab::Logs,
             terminal: terminal::Terminal::default(),
+            watch: machine::Watch::default(),
+            snapshots: machine::Snapshots::default(),
+            departed: None,
             sidebar: PaneState::new(280.0).range(200.0, 480.0),
             live: None,
             log_closer: None,
@@ -118,12 +134,19 @@ impl App {
 
     pub fn set_containers(&mut self, containers: Vec<Container>) {
         self.engine = Engine::Up;
+        let gone = self.chosen().filter(|old| !containers.iter().any(|c| c.id == old.id)).cloned();
         self.containers = containers;
-        if self.chosen().is_none() {
+        if let Some(gone) = gone
+            && !self.logs.lines.is_empty()
+        {
+            self.departed = Some(gone);
+        }
+        if self.chosen().is_none() && self.departed.is_none() {
             self.selected = self.containers.first().map(|c| c.id.clone());
         }
         let chosen = self.chosen().map(|c| (c.id.clone(), c.running()));
         match chosen {
+            None if self.departed.is_some() => {}
             None => {
                 if self.logs.of.is_some() {
                     self.show_log(None);
@@ -135,6 +158,8 @@ impl App {
             Some(_) => {}
         }
         self.want_terminal();
+        self.want_usage();
+        self.want_snapshots();
         if let Some(tray) = &self.tray {
             tray::show_running(tray, self.containers.iter().filter(|c| c.running()).count());
         }
@@ -147,9 +172,12 @@ impl App {
 
     pub fn select(&mut self, id: String) {
         if self.selected.as_ref() != Some(&id) {
+            self.departed = None;
             self.selected = Some(id.clone());
             self.show_log(Some(id));
             self.want_terminal();
+            self.want_usage();
+            self.want_snapshots();
         }
     }
 

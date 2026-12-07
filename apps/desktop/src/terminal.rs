@@ -146,10 +146,11 @@ impl Terminal {
 }
 
 impl crate::App {
-    /// Shows the chosen container's shell (opening it when there is none yet) or its log.
-    pub fn show(&mut self, terminal: bool) {
-        self.show_terminal = terminal;
+    /// Shows the chosen container's shell (opening it when there is none yet), its log or its snapshots.
+    pub fn show(&mut self, tab: crate::Tab) {
+        self.tab = tab;
         self.want_terminal();
+        self.want_snapshots();
     }
 
     /// Opens a shell in the chosen container when its pane shows the terminal, the container runs and the pane has a
@@ -165,14 +166,21 @@ impl crate::App {
             self.terminal.of = Some(id);
             self.terminal.state = State::Idle;
         }
-        if self.show_terminal && running && self.terminal.size.is_some() && self.terminal.state == State::Idle {
+        if self.tab == crate::Tab::Terminal
+            && running
+            && self.terminal.size.is_some()
+            && self.terminal.state == State::Idle
+        {
             self.open_terminal();
         }
     }
 
     /// Pasted text goes to the shown shell; no field takes it while one is on screen.
     pub fn paste(&mut self, text: &str) {
-        if self.place == crate::places::Place::Containers && self.show_terminal && self.terminal.state == State::Open {
+        if self.place == crate::places::Place::Containers
+            && self.tab == crate::Tab::Terminal
+            && self.terminal.state == State::Open
+        {
             self.terminal.paste(text);
         }
     }

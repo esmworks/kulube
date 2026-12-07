@@ -22,6 +22,8 @@ pub struct RunForm {
     /// Memory in megabytes; empty for kulube's default.
     pub memory: TextEdit,
     pub remove_when_stopped: bool,
+    /// Whether the container is kept off the internet; it still reaches the containers on its network.
+    pub no_internet: bool,
     /// Why the last try was refused, here or by the server.
     pub error: Option<String>,
     pub sending: bool,
@@ -34,9 +36,31 @@ pub struct Request {
     pub body: Value,
 }
 
+/// The memory an untrusted run gets when none is typed, in megabytes.
+pub const UNTRUSTED_MEMORY: &str = "1024";
+
 impl RunForm {
     pub fn new(image: &str) -> RunForm {
         RunForm { image: image.to_string(), ..RunForm::default() }
+    }
+
+    /// Whether the form is set for code no one has read: no network, so no other container either, no internet, and
+    /// removed once it stops.
+    pub fn untrusted(&self) -> bool {
+        self.network.as_deref() == Some("none") && self.no_internet && self.remove_when_stopped
+    }
+
+    /// Sets the form for untrusted code, with a memory limit unless one is typed, or back to the defaults.
+    pub fn set_untrusted(&mut self, on: bool) {
+        self.network = on.then(|| "none".to_string());
+        self.no_internet = on;
+        self.remove_when_stopped = on;
+        let memory = self.memory.text.trim();
+        if on && memory.is_empty() {
+            self.memory = TextEdit::new(UNTRUSTED_MEMORY);
+        } else if !on && memory == UNTRUSTED_MEMORY {
+            self.memory = TextEdit::default();
+        }
     }
 
     pub fn request(&self) -> Result<Request, String> {
@@ -95,12 +119,18 @@ impl RunForm {
         if self.remove_when_stopped {
             host.insert("AutoRemove".into(), json!(true));
         }
+        if self.no_internet {
+            body.insert("Labels".into(), json!({ INTERNET_LABEL: "off" }));
+        }
         if !host.is_empty() {
             body.insert("HostConfig".into(), Value::Object(host));
         }
         Ok(Request { name: (!name.is_empty()).then(|| name.to_string()), body: Value::Object(body) })
     }
 }
+
+/// The label kulube makes a container with its internet switched off by.
+const INTERNET_LABEL: &str = "kulube.internet";
 
 fn lines(text: &str) -> impl Iterator<Item = &str> {
     text.lines().map(str::trim).filter(|l| !l.is_empty())
@@ -216,6 +246,26 @@ mod tests {
                 },
             })
         );
+    }
+
+    #[test]
+    fn untrusted_code_gets_no_network_no_internet_and_is_removed() {
+        let mut form = RunForm::new("python:3");
+        form.set_untrusted(true);
+        assert!(form.untrusted());
+        assert_eq!(
+            form.request().unwrap().body,
+            json!({
+                "Image": "python:3",
+                "Labels": { "kulube.internet": "off" },
+                "HostConfig": { "NetworkMode": "none", "Memory": 1024u64 << 20, "AutoRemove": true },
+            })
+        );
+        form.set_untrusted(false);
+        assert_eq!(form.request().unwrap().body, json!({ "Image": "python:3" }));
+        form.memory = TextEdit::new("300");
+        form.set_untrusted(true);
+        assert_eq!(form.memory.text, "300");
     }
 
     #[test]
