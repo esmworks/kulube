@@ -328,15 +328,12 @@ fn docker_program() -> Option<PathBuf> {
     let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
     let mut folders: Vec<PathBuf> =
         std::env::var_os("PATH").map(|path| std::env::split_paths(&path).collect()).unwrap_or_default();
-    folders.extend(
-        [
-            PathBuf::from("/usr/local/bin"),
-            PathBuf::from("/opt/homebrew/bin"),
-            home.join(".docker/bin"),
-            PathBuf::from("/Applications/Docker.app/Contents/Resources/bin"),
-        ]
-        .into_iter(),
-    );
+    folders.extend([
+        PathBuf::from("/usr/local/bin"),
+        PathBuf::from("/opt/homebrew/bin"),
+        home.join(".docker/bin"),
+        PathBuf::from("/Applications/Docker.app/Contents/Resources/bin"),
+    ]);
     folders.into_iter().map(|folder| folder.join(name)).find(|p| p.is_file())
 }
 
