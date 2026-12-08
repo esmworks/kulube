@@ -335,7 +335,7 @@ impl Live {
                     Ok(n) => n,
                 };
                 let Some(chunk) = buffer.get(..n) else { break };
-                screen.lock().unwrap_or_else(|e| e.into_inner()).process(chunk);
+                crate::terminal::lock_screen(&screen).process(chunk);
                 if !pending.swap(true, Ordering::AcqRel) {
                     live.handle.update_if(move |s, _| {
                         s.terminal.take_pending();

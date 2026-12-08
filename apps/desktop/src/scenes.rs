@@ -213,7 +213,7 @@ fn terminal(s: &mut App) {
     let shown = "root@shop-web-1:/# ls --color /\r\n\x1b[34mbin\x1b[0m  \x1b[34metc\x1b[0m  \x1b[34mhome\x1b[0m  \
         \x1b[34musr\x1b[0m  \x1b[34mvar\x1b[0m  \x1b[32mentrypoint.sh\x1b[0m\r\nroot@shop-web-1:/# nginx -t\r\n\
         nginx: configuration file /etc/nginx/nginx.conf test is \x1b[1;32msuccessful\x1b[0m\r\nroot@shop-web-1:/# ";
-    s.terminal.screen.lock().unwrap_or_else(|e| e.into_inner()).process(shown.as_bytes());
+    crate::terminal::lock_screen(&s.terminal.screen).process(shown.as_bytes());
 }
 
 fn terminal_ended(s: &mut App) {

@@ -7,7 +7,7 @@ use rune::{Color, Key, KeyEvent};
 use std::num::NonZeroU16;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 /// Rows the screen keeps after they scroll off its top.
 const SCROLLBACK: usize = 1000;
@@ -58,6 +58,19 @@ impl Default for Terminal {
             closer: None,
         }
     }
+}
+
+/// Locks `screen`. A panic inside the terminal parser can leave its grid, cursor and half-read escape sequence out of
+/// step with each other, so a screen whose lock was poisoned starts over blank at the same size rather than drawing
+/// from that state; the next output from the shell fills it again.
+pub fn lock_screen(screen: &Mutex<vt100::Parser>) -> MutexGuard<'_, vt100::Parser> {
+    screen.lock().unwrap_or_else(|poisoned| {
+        let mut parser_now = poisoned.into_inner();
+        let (rows, cols) = parser_now.screen().size();
+        *parser_now = parser((rows.get(), cols.get()));
+        screen.clear_poison();
+        parser_now
+    })
 }
 
 fn parser((rows, cols): (u16, u16)) -> vt100::Parser {
@@ -117,7 +130,7 @@ impl Terminal {
 
     /// Pasted text, marked as pasted when the program in the shell asked for that.
     pub fn paste(&self, text: &str) {
-        let bracketed = self.screen.lock().unwrap_or_else(|e| e.into_inner()).screen().bracketed_paste();
+        let bracketed = lock_screen(&self.screen).screen().bracketed_paste();
         let text = text.replace("\r\n", "\r").replace('\n', "\r");
         self.send(if bracketed { format!("\x1b[200~{text}\x1b[201~") } else { text }.into_bytes());
     }
@@ -130,13 +143,13 @@ impl Terminal {
         self.size = Some(size);
         let one = NonZeroU16::MIN;
         let (rows, cols) = (NonZeroU16::new(size.0).unwrap_or(one), NonZeroU16::new(size.1).unwrap_or(one));
-        self.screen.lock().unwrap_or_else(|e| e.into_inner()).set_size(rows, cols);
+        lock_screen(&self.screen).set_size(rows, cols);
         self.exec.clone()
     }
 
     /// The bytes for key `ev`, or none when the terminal leaves the key to the app.
     pub fn key(&self, ev: &KeyEvent) -> Option<Vec<u8>> {
-        let cursor = self.screen.lock().unwrap_or_else(|e| e.into_inner()).screen().application_cursor();
+        let cursor = lock_screen(&self.screen).screen().application_cursor();
         key_bytes(ev, cursor)
     }
 
@@ -470,6 +483,26 @@ fn rgb(r: u8, g: u8, b: u8) -> Color {
 mod tests {
     use super::*;
     use rune::Mods;
+
+    #[test]
+    fn a_screen_poisoned_mid_update_starts_over_blank_at_its_size() {
+        let screen: Screen = Arc::new(Mutex::new(parser((5, 20))));
+        lock_screen(&screen).process(b"before");
+        let held = screen.clone();
+        let _ = std::thread::spawn(move || {
+            let _guard = held.lock();
+            panic!("the parser broke mid-update");
+        })
+        .join();
+        assert!(screen.is_poisoned());
+
+        let parser = lock_screen(&screen);
+        let (rows, cols) = parser.screen().size();
+        assert_eq!((rows.get(), cols.get()), (5, 20));
+        assert!(parser.screen().contents().is_empty());
+        drop(parser);
+        assert!(!screen.is_poisoned());
+    }
 
     fn key(key: Key, mods: Mods) -> Option<Vec<u8>> {
         key_bytes(&KeyEvent { key, mods }, false)

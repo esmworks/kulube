@@ -60,7 +60,7 @@ fn screen(s: &App, k: &Kit, frame: El, mono: TextStyle, cursor: bool) -> El {
     let ink = Ink { text: k.c.text_base, background: k.c.layer_01, light: k.c.layer_01.luminance() > 0.5 };
     let glyphs = rune::text::primary_extents(mono).map_or(mono.size * 1.2, |(up, down)| (up + down) * mono.size);
     let fill = ((mono.line_height - glyphs) / 2.0).max(0.0);
-    let parser = s.terminal.screen.lock().unwrap_or_else(|e| e.into_inner());
+    let parser = crate::terminal::lock_screen(&s.terminal.screen);
     let rows = lines(parser.screen(), ink, fill, cursor);
     drop(parser);
     rows.into_iter().fold(frame, |frame, line| {

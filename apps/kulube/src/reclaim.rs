@@ -106,7 +106,12 @@ pub fn round(machine: &Machine) -> Result<Option<u64>> {
             return Ok(None);
         }
         let take = (before.free - KEEP) & !(MIB - 1);
-        machine.set_balloon_target(machine.memory_bytes() - (*held + take))?;
+        // Memory already held back plus this take may pass what the machine has when the guest reports more free memory
+        // than is left to it; then there is nothing more to take.
+        let Some(target) = machine.memory_bytes().checked_sub(*held + take) else {
+            return Ok(None);
+        };
+        machine.set_balloon_target(target)?;
         *held += take;
         (before, take)
     };
