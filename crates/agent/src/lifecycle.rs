@@ -31,15 +31,25 @@ pub fn run_main(exec: Exec, reader: File, writer: Writer) -> io::Result<()> {
     };
     let Started { child: _child, exited, input, outputs, terminal } = match started {
         Ok(started) => started,
-        Err(e) => return write_frame(&mut *writer.lock().unwrap(), frame::FAILED, e.to_string().as_bytes()),
+        Err(e) => {
+            return write_frame(
+                &mut *writer.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
+                frame::FAILED,
+                e.to_string().as_bytes(),
+            );
+        }
     };
-    let _ = write_frame(&mut *writer.lock().unwrap(), frame::STARTED, &[]);
+    let _ = write_frame(&mut *writer.lock().unwrap_or_else(std::sync::PoisonError::into_inner), frame::STARTED, &[]);
     crate::exec::feed(reader, input, terminal, || {});
     let (drained, count) = crate::exec::pump(outputs, &writer);
     let status = exited.recv().unwrap_or(0);
     crate::exec::drain(&drained, count);
     let code = reaper::exit_code(status);
-    let _ = write_frame(&mut *writer.lock().unwrap(), frame::EXIT, &code.to_be_bytes());
+    let _ = write_frame(
+        &mut *writer.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
+        frame::EXIT,
+        &code.to_be_bytes(),
+    );
     println!("kulube-agent: {} ended with {code}; the machine stops", exec.argv.join(" "));
     if let Err(e) = shutdown(Duration::from_secs(10)) {
         eprintln!("kulube-agent: the disk was not left clean: {e}");

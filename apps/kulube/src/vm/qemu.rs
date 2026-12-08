@@ -137,7 +137,7 @@ impl Machine {
     /// Starts QEMU and waits until it has set the machine up. Each machine on this computer needs its own vsock
     /// address; QEMU refuses one that is taken, and another is picked.
     pub fn start(&self) -> Result<()> {
-        let mut running = self.running.lock().unwrap();
+        let mut running = self.running.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if running.is_some() {
             bail!("the machine runs already");
         }
@@ -179,14 +179,17 @@ impl Machine {
         let said = Arc::new(Mutex::new(String::new()));
         let copier = {
             let said = said.clone();
-            let stderr = child.stderr.take().expect("QEMU's error output is piped");
+            let Some(stderr) = child.stderr.take() else {
+                let _ = child.kill();
+                bail!("QEMU's error output was not piped");
+            };
             std::thread::spawn(move || copy_errors(stderr, &said))
         };
         let started = Instant::now();
         loop {
             if let Some(status) = child.try_wait()? {
                 let _ = copier.join();
-                let said = std::mem::take(&mut *said.lock().unwrap());
+                let said = std::mem::take(&mut *said.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
                 let said = if said.trim().is_empty() { format!("QEMU ended ({status})") } else { said };
                 return Ok(if said.contains("guest cid") || said.contains("guest-cid") {
                     Launched::CidTaken(said)
@@ -208,7 +211,13 @@ impl Machine {
 
     /// Connects to `port` of the guest; fails at once when nothing listens there yet.
     pub fn connect(&self, port: u32) -> Result<Stream> {
-        let cid = self.running.lock().unwrap().as_ref().map(|r| r.cid).context("the machine is not running")?;
+        let cid = self
+            .running
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .map(|r| r.cid)
+            .context("the machine is not running")?;
         let fd = unsafe { libc::socket(libc::AF_VSOCK, libc::SOCK_STREAM | libc::SOCK_CLOEXEC, 0) };
         if fd < 0 {
             bail!("no vsock socket: {}", std::io::Error::last_os_error());
@@ -244,7 +253,7 @@ impl Machine {
     /// Asks the guest, through its memory balloon, to keep only `bytes` of its memory. Setting it to `memory_bytes`
     /// gives it all back to the guest.
     pub fn set_balloon_target(&self, bytes: u64) -> Result<()> {
-        let mut running = self.running.lock().unwrap();
+        let mut running = self.running.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let running = running.as_mut().context("the machine is not running")?;
         running.qmp.execute("balloon", json!({ "value": bytes }))?;
         Ok(())
@@ -260,13 +269,13 @@ impl Machine {
 
     /// Whether the machine is still on: QEMU ends when the guest powers off.
     pub fn running(&self) -> bool {
-        let mut running = self.running.lock().unwrap();
+        let mut running = self.running.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         running.as_mut().is_some_and(|r| matches!(r.child.try_wait(), Ok(None)))
     }
 
     /// Stops the machine at once, as pulling its power would.
     pub fn stop(&self) -> Result<()> {
-        if let Some(mut running) = self.running.lock().unwrap().take() {
+        if let Some(mut running) = self.running.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take() {
             let _ = running.child.kill();
             running.child.wait().context("QEMU did not end")?;
         }
@@ -337,7 +346,7 @@ fn copy_errors(from: impl std::io::Read, said: &Mutex<String>) {
     let mut line = String::new();
     while matches!(lines.read_line(&mut line), Ok(n) if n > 0) {
         eprint!("{line}");
-        let mut said = said.lock().unwrap();
+        let mut said = said.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if said.len() < 64 * 1024 {
             said.push_str(&line);
         }
@@ -403,7 +412,7 @@ impl Qmp {
                 return Ok(value.clone());
             }
             if let Some(error) = answer.get("error") {
-                bail!("QEMU refused {command}: {}", error["desc"].as_str().unwrap_or("no reason"));
+                bail!("QEMU refused {command}: {}", error.get("desc").and_then(Value::as_str).unwrap_or("no reason"));
             }
         }
     }

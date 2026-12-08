@@ -128,7 +128,8 @@ fn container(s: &App, c: &Container, k: &Kit) -> El {
         .as_tabs()
         .fit()
         .on_pick(|s: &mut App, i, tx| {
-            let tab = TABS[i.min(TABS.len() - 1)];
+            // A picked index past the last tab is the last one.
+            let Some(&tab) = TABS.get(i).or(TABS.last()) else { return };
             s.show(tab);
             if tab == Tab::Terminal {
                 tx.focus("terminal", false);
@@ -210,7 +211,7 @@ fn log(s: &App, k: &Kit) -> El {
                 18.0,
                 |s: &App, i| Cow::Owned((s.logs.dropped + i as u64).to_string()),
                 move |s: &App, i| {
-                    let (kind, line) = &s.logs.lines[i];
+                    let Some((kind, line)) = s.logs.lines.get(i) else { return text(String::new()) };
                     let color: Color = if *kind == Kind::Err { err } else { out };
                     text(line.clone()).font(mono).color(color).w_full().wrap()
                 },

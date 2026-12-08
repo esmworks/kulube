@@ -37,11 +37,22 @@ pub fn session(stream: UnixStream, stdin: bool, tty: bool) -> Result<End> {
             loop {
                 match input.read(&mut buf) {
                     Ok(0) | Err(_) => {
-                        let _ = write_frame(&mut *writer.lock().unwrap(), frame::STDIN_END, &[]);
+                        let _ = write_frame(
+                            &mut *writer.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
+                            frame::STDIN_END,
+                            &[],
+                        );
                         return;
                     }
                     Ok(n) => {
-                        if write_frame(&mut *writer.lock().unwrap(), frame::STDIN, &buf[..n]).is_err() {
+                        let Some(data) = buf.get(..n) else { return };
+                        if write_frame(
+                            &mut *writer.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
+                            frame::STDIN,
+                            data,
+                        )
+                        .is_err()
+                        {
                             return;
                         }
                     }
@@ -59,7 +70,13 @@ pub fn session(stream: UnixStream, stdin: bool, tty: bool) -> Result<End> {
                 if let Some((rows, cols)) = now.filter(|_| now != last) {
                     let mut size = rows.to_be_bytes().to_vec();
                     size.extend_from_slice(&cols.to_be_bytes());
-                    if write_frame(&mut *writer.lock().unwrap(), frame::RESIZE, &size).is_err() {
+                    if write_frame(
+                        &mut *writer.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
+                        frame::RESIZE,
+                        &size,
+                    )
+                    .is_err()
+                    {
                         return;
                     }
                     last = now;

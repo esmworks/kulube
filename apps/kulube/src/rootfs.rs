@@ -200,14 +200,14 @@ impl Tree {
                 Kind::Dir => archive.push(&path, Meta { mode: kind::DIR | meta.mode, nlink: 2, ..meta }, &[]),
                 Kind::File { data, link_group } => {
                     meta.mode |= kind::FILE;
-                    let shared = link_group.filter(|g| members[g] > 1);
-                    let Some(group) = shared else {
+                    let shared = link_group.and_then(|g| members.get(&g).filter(|n| **n > 1).map(|n| (g, *n)));
+                    let Some((group, links)) = shared else {
                         archive.push(&path, meta, data);
                         continue;
                     };
                     let (inode, written) = *inodes.entry(group).or_insert_with(|| (archive.reserve_inode(), false));
                     meta.inode = Some(inode);
-                    meta.nlink = members[&group];
+                    meta.nlink = links;
                     archive.push(&path, meta, if written { &[] } else { data });
                     inodes.insert(group, (inode, true));
                 }
@@ -249,7 +249,7 @@ fn open_layer(path: &Path) -> Result<Box<dyn Read>> {
     let mut file = std::fs::File::open(path)?;
     let mut magic = [0u8; 4];
     let n = file.read(&mut magic)?;
-    let file = std::io::Cursor::new(magic[..n].to_vec()).chain(file);
+    let file = std::io::Cursor::new(magic.iter().take(n).copied().collect::<Vec<u8>>()).chain(file);
     match magic {
         [0x1f, 0x8b, ..] => Ok(Box::new(flate2::read::GzDecoder::new(file))),
         [0x28, 0xb5, 0x2f, 0xfd] => bail!("zstd-compressed layers are not supported yet"),

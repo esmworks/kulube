@@ -68,13 +68,17 @@ pub fn network(address: String, hosts: Vec<HostEntry>, mut reader: File, writer:
         let started = start(address);
         if let Err(e) = started {
             let message = format!("the network could not be set up: {e}");
-            return write_frame(&mut *writer.lock().unwrap(), frame::FAILED, message.as_bytes());
+            return write_frame(
+                &mut *writer.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
+                frame::FAILED,
+                message.as_bytes(),
+            );
         }
     }
     write_hosts(&hosts)?;
-    let net = NET.get().expect("started above");
-    *net.control.lock().unwrap() = Some(writer.clone());
-    write_frame(&mut *writer.lock().unwrap(), frame::STARTED, &[])?;
+    let net = NET.get().ok_or_else(|| io::Error::other("the network was not set up"))?;
+    *net.control.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(writer.clone());
+    write_frame(&mut *writer.lock().unwrap_or_else(std::sync::PoisonError::into_inner), frame::STARTED, &[])?;
     loop {
         match read_request(&mut reader) {
             Ok(Request::Network { hosts, .. }) => write_hosts(&hosts)?,
@@ -82,7 +86,7 @@ pub fn network(address: String, hosts: Vec<HostEntry>, mut reader: File, writer:
             Err(_) => break,
         }
     }
-    let mut control = net.control.lock().unwrap();
+    let mut control = net.control.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if control.as_ref().is_some_and(|w| std::sync::Arc::ptr_eq(w, &writer)) {
         *control = None;
     }
@@ -195,7 +199,7 @@ impl Link {
                     Ok(0) | Err(_) => 0,
                     Ok(n) => n,
                 };
-                let gone = to_stack.send(buf[..n].to_vec()).is_err();
+                let gone = to_stack.send(buf.get(..n).unwrap_or_default().to_vec()).is_err();
                 wake();
                 if n == 0 || gone {
                     return;
@@ -317,10 +321,18 @@ impl Stack {
         let id = self.next_id;
         self.next_id += 1;
         let dial = Dial { id, address: syn.dst.0.to_string(), port: syn.dst.1 };
-        let sent = NET.get().and_then(|net| net.control.lock().unwrap().clone()).is_some_and(|control| {
-            let line = serde_json::to_vec(&dial).unwrap_or_default();
-            write_frame(&mut *control.lock().unwrap(), frame::STDOUT, &line).is_ok()
-        });
+        let sent = NET
+            .get()
+            .and_then(|net| net.control.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone())
+            .is_some_and(|control| {
+                let line = serde_json::to_vec(&dial).unwrap_or_default();
+                write_frame(
+                    &mut *control.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
+                    frame::STDOUT,
+                    &line,
+                )
+                .is_ok()
+            });
         if sent {
             self.held.insert(id, Held { packet, src, dst, since: std::time::Instant::now() });
         } else {

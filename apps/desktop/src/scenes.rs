@@ -57,17 +57,17 @@ fn made_up(name: &str, project: Option<&str>, service: Option<&str>, running: bo
 
 pub fn list(s: &mut App) {
     s.engine = Engine::Up;
-    s.containers = vec![
-        made_up("shop-web-1", Some("shop"), Some("web"), true, &[(8080, 80)]),
-        made_up("shop-db-1", Some("shop"), Some("db"), true, &[]),
-        made_up("scratch", None, None, false, &[]),
-    ];
-    s.containers[0].image_id = "sha256:nginx".into();
-    s.containers[0].networks = vec!["shop_default".into()];
-    s.containers[1].image_id = "sha256:postgres".into();
-    s.containers[1].volumes = vec!["shop_data".into()];
-    s.containers[1].networks = vec!["shop_default".into()];
-    s.containers[2].networks = vec!["bridge".into()];
+    let mut web = made_up("shop-web-1", Some("shop"), Some("web"), true, &[(8080, 80)]);
+    let mut db = made_up("shop-db-1", Some("shop"), Some("db"), true, &[]);
+    let mut scratch = made_up("scratch", None, None, false, &[]);
+    web.image_id = "sha256:nginx".into();
+    web.networks = vec!["shop_default".into()];
+    db.image_id = "sha256:postgres".into();
+    db.volumes = vec!["shop_data".into()];
+    db.networks = vec!["shop_default".into()];
+    scratch.networks = vec!["bridge".into()];
+    let web_id = web.id.clone();
+    s.containers = vec![web, db, scratch];
     let made = now();
     s.images = vec![
         Image {
@@ -110,7 +110,7 @@ pub fn list(s: &mut App) {
     s.chosen_image = Some("sha256:nginx".into());
     s.chosen_volume = Some("shop_data".into());
     s.chosen_network = Some("shop_default".into());
-    s.selected = Some(s.containers[0].id.clone());
+    s.selected = Some(web_id);
     s.logs.begin(s.selected.clone());
     for line in [
         "/docker-entrypoint.sh: Configuration complete; ready for start up",
@@ -231,13 +231,15 @@ fn usage(s: &mut App) {
 
 fn internet_off(s: &mut App) {
     usage(s);
-    s.containers[0].internet = Some(crate::model::Internet { switch: false, reaches: false });
+    if let Some(first) = s.containers.first_mut() {
+        first.internet = Some(crate::model::Internet { switch: false, reaches: false });
+    }
 }
 
 fn snapshots(s: &mut App) {
     list(s);
     s.tab = crate::Tab::Snapshots;
-    s.selected = Some(s.containers[2].id.clone());
+    s.selected = s.containers.get(2).map(|c| c.id.clone());
     let made = now();
     s.snapshots.of = s.selected.clone();
     s.snapshots.list = Some(vec![
@@ -248,7 +250,7 @@ fn snapshots(s: &mut App) {
 
 fn snapshot_restore(s: &mut App) {
     snapshots(s);
-    s.confirm = Some(Confirm::Restore(s.containers[2].id.clone(), "snapshot-2".into()));
+    s.confirm = s.containers.get(2).map(|c| Confirm::Restore(c.id.clone(), "snapshot-2".into()));
 }
 
 fn run_untrusted(s: &mut App) {

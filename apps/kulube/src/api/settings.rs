@@ -25,7 +25,9 @@ fn named(body: &Value, size: Size) -> Size {
 pub fn get_defaults(c: &mut Connection) -> Result<After> {
     let size = defaults::load();
     let mut answer = size_json(size);
-    answer["HostCpus"] = json!(defaults::host_cpus());
+    if let Some(fields) = answer.as_object_mut() {
+        fields.insert("HostCpus".to_string(), json!(defaults::host_cpus()));
+    }
     c.json_answer(200, &answer)?;
     Ok(After::KeepOpen)
 }

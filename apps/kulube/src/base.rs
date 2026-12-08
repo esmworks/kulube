@@ -32,7 +32,7 @@ pub fn get(reference: &str) -> Result<Base> {
     if disk.is_file() {
         return Ok(Base { disk, pulled });
     }
-    std::fs::create_dir_all(disk.parent().expect("a base disk has a folder"))?;
+    std::fs::create_dir_all(disk.parent().context("a base disk has a folder")?)?;
     let partial = disk::partial(&disk);
     let _ = std::fs::remove_file(&partial);
     let made = format(&pulled, &partial);
@@ -65,7 +65,7 @@ pub fn blank_volume() -> Result<PathBuf> {
     if path.is_file() {
         return Ok(path);
     }
-    std::fs::create_dir_all(path.parent().expect("volumes have a folder"))?;
+    std::fs::create_dir_all(path.parent().context("volumes have a folder")?)?;
     let partial = disk::partial(&path);
     let _ = std::fs::remove_file(&partial);
     let made = format_disk(&partial, None);

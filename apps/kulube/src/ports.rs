@@ -94,7 +94,8 @@ fn join(client: TcpStream, machine: &vm::Machine, port: u16) -> Result<()> {
             Ok(0) | Err(_) => break,
             Ok(n) => n,
         };
-        if to_client.write_all(&buf[..n]).is_err() {
+        let Some(data) = buf.get(..n) else { break };
+        if to_client.write_all(data).is_err() {
             break;
         }
     }

@@ -31,7 +31,7 @@ const SLOW_CLIENT: Duration = Duration::from_secs(5);
 pub fn run(name: &str) -> Result<()> {
     let config = machines::load(name)?.ok_or_else(|| anyhow!("no machine {name}"))?;
     let socket = machines::socket(&config);
-    std::fs::create_dir_all(socket.parent().expect("sockets have a folder"))?;
+    std::fs::create_dir_all(socket.parent().context("a machine's socket has a folder")?)?;
     let _ = std::fs::remove_file(&socket);
     let bound = ports::bind(&config.ports)?;
 
@@ -412,7 +412,8 @@ fn relay(client: UnixStream, agent: vm::Stream) -> Result<()> {
             Ok(0) | Err(_) => break,
             Ok(n) => n,
         };
-        if to_client.write_all(&buf[..n]).is_err() {
+        let Some(data) = buf.get(..n) else { break };
+        if to_client.write_all(data).is_err() {
             break;
         }
     }

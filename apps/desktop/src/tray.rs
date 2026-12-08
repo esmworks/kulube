@@ -12,7 +12,10 @@ fn icon() -> TrayIcon {
     let mut put = |x: i32, y: i32| {
         if (0..SIZE as i32).contains(&x) && (0..SIZE as i32).contains(&y) {
             let at = ((y as u32 * SIZE + x as u32) * 4) as usize;
-            pixels[at..at + 4].copy_from_slice(&[0, 0, 0, 255]);
+            // The bounds check above keeps the pixel inside the mask; a pixel that is not is left undrawn.
+            if let Some(pixel) = pixels.get_mut(at..at + 4) {
+                pixel.copy_from_slice(&[0, 0, 0, 255]);
+            }
         }
     };
     let (left, right, eave, ground, peak) = (7, 28, 17, 30, 5);

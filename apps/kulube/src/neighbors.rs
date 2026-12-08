@@ -183,7 +183,7 @@ pub fn join(config: &Config, machine: Arc<vm::Machine>) -> Result<()> {
                 seen_change = change;
                 looked = std::time::Instant::now();
                 let (hosts, now) = look(&me, &my_address);
-                *peers.lock().unwrap() = now;
+                *peers.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = now;
                 if hosts != sent {
                     let update = Request::Network { address: my_address.clone(), hosts: hosts.clone() };
                     if write_request(&mut to_agent, &update).is_err() {
@@ -203,7 +203,7 @@ pub fn join(config: &Config, machine: Arc<vm::Machine>) -> Result<()> {
                 continue;
             }
             let Ok(dial) = serde_json::from_slice::<Dial>(&payload) else { continue };
-            let peer = peers.lock().unwrap().get(&dial.address).cloned();
+            let peer = peers.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(&dial.address).cloned();
             let machine = machine.clone();
             let from = my_address.clone();
             std::thread::spawn(move || {
@@ -260,7 +260,8 @@ fn copy(from: &mut impl Read, to: &mut impl Write) {
             Ok(0) | Err(_) => return,
             Ok(n) => n,
         };
-        if to.write_all(&buf[..n]).is_err() {
+        let Some(data) = buf.get(..n) else { return };
+        if to.write_all(data).is_err() {
             return;
         }
     }

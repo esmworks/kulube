@@ -22,8 +22,8 @@ use objc2_virtualization::{
 use std::fs::File;
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::path::Path;
-use std::sync::Mutex;
 use std::sync::mpsc;
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 /// What the kernel needs to know of this host: its console is the machine's virtio console, which goes to this
@@ -92,9 +92,9 @@ impl Machine {
         queue.exec_sync(|| {
             let vm =
                 unsafe { VZVirtualMachine::initWithConfiguration_queue(VZVirtualMachine::alloc(), config.get(), &on) };
-            *made.lock().unwrap() = Some(OnQueue(vm));
+            *made.lock().unwrap_or_else(PoisonError::into_inner) = Some(OnQueue(vm));
         });
-        let vm = made.into_inner().unwrap().context("the machine was not made")?;
+        let vm = made.into_inner().unwrap_or_else(PoisonError::into_inner).context("the machine was not made")?;
         Ok(Machine { vm: Mutex::new(vm), queue, memory_bytes: spec.memory_mb * 1024 * 1024 })
     }
 
@@ -106,7 +106,7 @@ impl Machine {
             let done = RcBlock::new(move |error: *mut NSError| {
                 let _ = tx.send(described(error));
             });
-            unsafe { vm.lock().unwrap().0.startWithCompletionHandler(&done) };
+            unsafe { vm.lock().unwrap_or_else(PoisonError::into_inner).0.startWithCompletionHandler(&done) };
         });
         rx.recv_timeout(Duration::from_secs(30))
             .context("the machine did not answer its start")?
@@ -118,7 +118,7 @@ impl Machine {
         let (tx, rx) = mpsc::channel::<Result<Stream, String>>();
         let vm = &self.vm;
         self.queue.exec_sync(move || {
-            let devices = unsafe { vm.lock().unwrap().0.socketDevices() };
+            let devices = unsafe { vm.lock().unwrap_or_else(PoisonError::into_inner).0.socketDevices() };
             let Some(device) = devices.firstObject() else {
                 let _ = tx.send(Err("the machine has no socket device".into()));
                 return;
@@ -166,9 +166,9 @@ impl Machine {
         let set: Mutex<Result<(), String>> = Mutex::new(Ok(()));
         let vm = &self.vm;
         self.queue.exec_sync(|| {
-            let devices = unsafe { vm.lock().unwrap().0.memoryBalloonDevices() };
+            let devices = unsafe { vm.lock().unwrap_or_else(PoisonError::into_inner).0.memoryBalloonDevices() };
             let balloon = devices.firstObject().map(|d| d.downcast::<VZVirtioTraditionalMemoryBalloonDevice>());
-            *set.lock().unwrap() = match balloon {
+            *set.lock().unwrap_or_else(PoisonError::into_inner) = match balloon {
                 Some(Ok(balloon)) => {
                     unsafe { balloon.setTargetVirtualMachineMemorySize(bytes) };
                     Ok(())
@@ -176,7 +176,7 @@ impl Machine {
                 _ => Err("the machine has no memory balloon".into()),
             };
         });
-        set.into_inner().unwrap().map_err(|e| anyhow!("{e}"))
+        set.into_inner().unwrap_or_else(PoisonError::into_inner).map_err(|e| anyhow!("{e}"))
     }
 
     /// Whether the machine is still on: not stopped by itself (its system powered off) or by an error.
@@ -184,9 +184,10 @@ impl Machine {
         let state: Mutex<Option<VZVirtualMachineState>> = Mutex::new(None);
         let vm = &self.vm;
         self.queue.exec_sync(|| {
-            *state.lock().unwrap() = Some(unsafe { vm.lock().unwrap().0.state() });
+            *state.lock().unwrap_or_else(PoisonError::into_inner) =
+                Some(unsafe { vm.lock().unwrap_or_else(PoisonError::into_inner).0.state() });
         });
-        let state = state.into_inner().unwrap();
+        let state = state.into_inner().unwrap_or_else(PoisonError::into_inner);
         !matches!(state, Some(VZVirtualMachineState::Stopped) | Some(VZVirtualMachineState::Error))
     }
 
@@ -196,9 +197,9 @@ impl Machine {
         let done: Mutex<Result<(), String>> = Mutex::new(Ok(()));
         let vm = &self.vm;
         self.queue.exec_sync(|| {
-            let devices = unsafe { vm.lock().unwrap().0.networkDevices() };
+            let devices = unsafe { vm.lock().unwrap_or_else(PoisonError::into_inner).0.networkDevices() };
             let Some(card) = devices.firstObject() else {
-                *done.lock().unwrap() = Err("the machine has no network card".into());
+                *done.lock().unwrap_or_else(PoisonError::into_inner) = Err("the machine has no network card".into());
                 return;
             };
             unsafe {
@@ -209,7 +210,7 @@ impl Machine {
                 }
             }
         });
-        done.into_inner().unwrap().map_err(|e| anyhow!("{e}"))
+        done.into_inner().unwrap_or_else(PoisonError::into_inner).map_err(|e| anyhow!("{e}"))
     }
 
     /// Stops the machine at once, as pulling its power would.
@@ -221,7 +222,7 @@ impl Machine {
             let done = RcBlock::new(move |error: *mut NSError| {
                 let _ = tx.send(described(error));
             });
-            unsafe { vm.lock().unwrap().0.stopWithCompletionHandler(&done) };
+            unsafe { vm.lock().unwrap_or_else(PoisonError::into_inner).0.stopWithCompletionHandler(&done) };
         });
         rx.recv_timeout(Duration::from_secs(30))
             .context("the machine did not answer its stop")?

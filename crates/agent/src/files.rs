@@ -9,7 +9,11 @@ use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 fn fail(writer: &Writer, e: io::Error) -> io::Result<()> {
-    write_frame(&mut *writer.lock().unwrap(), frame::FAILED, e.to_string().as_bytes())
+    write_frame(
+        &mut *writer.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
+        frame::FAILED,
+        e.to_string().as_bytes(),
+    )
 }
 
 fn stat_of(path: &str) -> io::Result<PathStat> {
@@ -26,7 +30,7 @@ fn stat_of(path: &str) -> io::Result<PathStat> {
 pub fn stat(path: &str, writer: Writer) -> io::Result<()> {
     match stat_of(path) {
         Ok(stat) => {
-            let mut w = writer.lock().unwrap();
+            let mut w = writer.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             write_frame(&mut *w, frame::STDOUT, &serde_json::to_vec(&stat).map_err(io::Error::other)?)?;
             write_frame(&mut *w, frame::EXIT, &0i32.to_be_bytes())
         }
@@ -39,7 +43,7 @@ struct Frames(Writer);
 
 impl Write for Frames {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        write_frame(&mut *self.0.lock().unwrap(), frame::STDOUT, bytes)?;
+        write_frame(&mut *self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner), frame::STDOUT, bytes)?;
         Ok(bytes.len())
     }
 
@@ -63,7 +67,11 @@ pub fn archive(path: &str, writer: Writer) -> io::Result<()> {
     };
     let done = made.and_then(|()| builder.into_inner()).and_then(|mut out| out.flush());
     match done {
-        Ok(()) => write_frame(&mut *writer.lock().unwrap(), frame::EXIT, &0i32.to_be_bytes()),
+        Ok(()) => write_frame(
+            &mut *writer.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
+            frame::EXIT,
+            &0i32.to_be_bytes(),
+        ),
         Err(e) => fail(&writer, e),
     }
 }
@@ -86,8 +94,9 @@ impl Read for Input {
                 Some(_) => {}
             }
         }
-        let n = buf.len().min(self.1.len() - self.2);
-        buf[..n].copy_from_slice(&self.1[self.2..self.2 + n]);
+        let pending = self.1.get(self.2..).unwrap_or_default();
+        let n = buf.len().min(pending.len());
+        buf.iter_mut().zip(pending).for_each(|(to, from)| *to = *from);
         self.2 += n;
         Ok(n)
     }
@@ -101,7 +110,11 @@ pub fn extract(path: &str, reader: File, writer: Writer) -> io::Result<()> {
     archive.set_preserve_permissions(true);
     archive.set_overwrite(true);
     match archive.unpack(path) {
-        Ok(()) => write_frame(&mut *writer.lock().unwrap(), frame::EXIT, &0i32.to_be_bytes()),
+        Ok(()) => write_frame(
+            &mut *writer.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
+            frame::EXIT,
+            &0i32.to_be_bytes(),
+        ),
         Err(e) => fail(&writer, e),
     }
 }

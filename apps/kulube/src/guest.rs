@@ -85,7 +85,9 @@ impl<'a> Guest<'a> {
                         if n == 0 {
                             return write_frame(&mut to, frame::STDIN_END, &[]);
                         }
-                        write_frame(&mut to, frame::STDIN, &buf[..n])?;
+                        let data =
+                            buf.get(..n).ok_or_else(|| std::io::Error::other("the input read more than its buffer"))?;
+                        write_frame(&mut to, frame::STDIN, data)?;
                     }
                 }))
             }

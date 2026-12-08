@@ -90,20 +90,20 @@ fn table(rows: &[Row], template: &str, first_header: &str) -> Result<()> {
             if field == "ID" { first_header.to_string() } else { header(field) }
         })
         .collect();
+    let columns = names.len();
     let mut lines = vec![names];
     for row in rows {
         lines.push(fields.iter().map(|f| fill(f, row)).collect::<Result<_>>()?);
     }
-    let columns = lines[0].len();
     let widths: Vec<usize> = (0..columns)
         .map(|c| lines.iter().map(|l| l.get(c).map_or(0, |v| v.chars().count())).max().unwrap_or(0))
         .collect();
     for line in lines {
         let mut text = String::new();
-        for (c, value) in line.iter().enumerate() {
+        for (c, (value, width)) in line.iter().zip(&widths).enumerate() {
             text.push_str(value);
             if c + 1 < columns {
-                text.push_str(&" ".repeat(widths[c] - value.chars().count() + 3));
+                text.push_str(&" ".repeat(width - value.chars().count() + 3));
             }
         }
         println!("{}", text.trim_end());
@@ -231,7 +231,8 @@ pub fn size(bytes: u64) -> String {
     };
     let text = format!("{value:.digits$}");
     let text = if text.contains('.') { text.trim_end_matches('0').trim_end_matches('.').to_string() } else { text };
-    format!("{text}{}", units[unit])
+    // The loop stops inside the table; the largest unit is the fallback that cannot be reached.
+    format!("{text}{}", units.get(unit).copied().unwrap_or("TB"))
 }
 
 /// The bytes a file takes on the disk: an image's disk is sparse, so its length says little.

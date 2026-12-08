@@ -146,8 +146,8 @@ impl Live {
                     Ok(0) | Err(_) => break,
                     Ok(n) => n,
                 };
-                let pieces =
-                    if multiplexed { demux.push(&buffer[..n]) } else { vec![(Kind::Out, buffer[..n].to_vec())] };
+                let Some(chunk) = buffer.get(..n) else { break };
+                let pieces = if multiplexed { demux.push(chunk) } else { vec![(Kind::Out, chunk.to_vec())] };
                 handle.update_if(move |s, _| {
                     if s.logs.generation != generation {
                         return false;
@@ -334,7 +334,8 @@ impl Live {
                     Ok(0) | Err(_) => break,
                     Ok(n) => n,
                 };
-                screen.lock().unwrap_or_else(|e| e.into_inner()).process(&buffer[..n]);
+                let Some(chunk) = buffer.get(..n) else { break };
+                screen.lock().unwrap_or_else(|e| e.into_inner()).process(chunk);
                 if !pending.swap(true, Ordering::AcqRel) {
                     live.handle.update_if(move |s, _| {
                         s.terminal.take_pending();

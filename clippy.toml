@@ -1,0 +1,5 @@
+# Tests may unwrap, expect, panic and index: a panic there is a failed test, which is what it should be.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true

@@ -15,12 +15,16 @@ pub fn connect(port: u16, mut from_host: File, writer: Writer) -> io::Result<()>
         Ok(tcp) => tcp,
         Err(e) => {
             let message = format!("port {port}: {e}");
-            return write_frame(&mut *writer.lock().unwrap(), frame::FAILED, message.as_bytes());
+            return write_frame(
+                &mut *writer.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
+                frame::FAILED,
+                message.as_bytes(),
+            );
         }
     };
     let _ = tcp.set_nodelay(true);
     let mut to_host = {
-        let mut w = writer.lock().unwrap();
+        let mut w = writer.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         write_frame(&mut *w, frame::STARTED, &[])?;
         w.try_clone()?
     };

@@ -27,7 +27,8 @@ struct IfReq {
 impl IfReq {
     fn new(name: &str) -> IfReq {
         let mut req = IfReq { name: [0; 16], data: [0; 24] };
-        req.name[..name.len()].copy_from_slice(name.as_bytes());
+        // A name longer than the field is cut at its end, as the kernel's own interface names are.
+        req.name.iter_mut().zip(name.bytes()).for_each(|(to, from)| *to = from);
         req
     }
 
@@ -97,7 +98,10 @@ impl Device {
         loop {
             match self.file.read(&mut buf) {
                 Ok(0) | Err(_) => return packets,
-                Ok(n) => packets.push(buf[..n].to_vec()),
+                Ok(n) => match buf.get(..n) {
+                    Some(packet) => packets.push(packet.to_vec()),
+                    None => return packets,
+                },
             }
         }
     }
@@ -150,16 +154,18 @@ pub struct Syn {
 
 /// The ends of an IPv4 TCP packet that has SYN and not ACK, as one that opens a connection has.
 pub fn syn(packet: &[u8]) -> Option<Syn> {
-    if packet.len() < 20 || packet[0] >> 4 != 4 || packet[9] != 6 {
+    let (ip, _) = packet.split_first_chunk::<20>()?;
+    let &[first, _, _, _, _, _, _, _, _, protocol, _, _, s0, s1, s2, s3, d0, d1, d2, d3] = ip;
+    if first >> 4 != 4 || protocol != 6 {
         return None;
     }
-    let header = usize::from(packet[0] & 0x0f) * 4;
-    let tcp = packet.get(header..header + 20)?;
-    let flags = tcp[13];
+    let header = usize::from(first & 0x0f) * 4;
+    let tcp = packet.get(header..)?.first_chunk::<20>()?;
+    let &[sp0, sp1, dp0, dp1, _, _, _, _, _, _, _, _, _, flags, ..] = tcp;
     if flags & 0x02 == 0 || flags & 0x10 != 0 {
         return None;
     }
-    let src = Ipv4Addr::new(packet[12], packet[13], packet[14], packet[15]);
-    let dst = Ipv4Addr::new(packet[16], packet[17], packet[18], packet[19]);
-    Some(Syn { src: (src, u16::from_be_bytes([tcp[0], tcp[1]])), dst: (dst, u16::from_be_bytes([tcp[2], tcp[3]])) })
+    let src = Ipv4Addr::new(s0, s1, s2, s3);
+    let dst = Ipv4Addr::new(d0, d1, d2, d3);
+    Some(Syn { src: (src, u16::from_be_bytes([sp0, sp1])), dst: (dst, u16::from_be_bytes([dp0, dp1])) })
 }

@@ -110,7 +110,7 @@ pub fn lock_for(key: &str) -> Result<std::fs::File> {
     use sha2::Digest;
     let folder = home().join("locks");
     std::fs::create_dir_all(&folder)?;
-    let name: String = sha2::Sha256::digest(key.as_bytes())[..16].iter().map(|b| format!("{b:02x}")).collect();
+    let name: String = sha2::Sha256::digest(key.as_bytes()).iter().take(16).map(|b| format!("{b:02x}")).collect();
     let file = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)

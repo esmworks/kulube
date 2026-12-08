@@ -273,7 +273,8 @@ impl Read for Chunked<'_> {
             }
         }
         let want = buf.len().min(self.left);
-        let n = self.inner.read(&mut buf[..want])?;
+        let window = buf.get_mut(..want).unwrap_or_default();
+        let n = self.inner.read(window)?;
         if n == 0 {
             return Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "the body ended inside a chunk"));
         }
@@ -327,10 +328,11 @@ pub fn decode(text: &str) -> String {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut at = 0;
-    while at < bytes.len() {
-        match bytes[at] {
+    while let Some(&current) = bytes.get(at) {
+        match current {
             b'%' if at + 2 < bytes.len() => {
-                match u8::from_str_radix(std::str::from_utf8(&bytes[at + 1..at + 3]).unwrap_or("zz"), 16) {
+                let digits = bytes.get(at + 1..at + 3).unwrap_or_default();
+                match u8::from_str_radix(std::str::from_utf8(digits).unwrap_or("zz"), 16) {
                     Ok(byte) => {
                         out.push(byte);
                         at += 3;

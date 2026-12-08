@@ -444,11 +444,11 @@ fn palette(i: u8, light: bool) -> Color {
         (0x1b, 0x7c, 0x83),
         (0x3a, 0x3a, 0x3a),
     ];
+    let named = if light { &LIGHT } else { &DARK };
+    if let Some(&(r, g, b)) = named.get(usize::from(i)) {
+        return rgb(r, g, b);
+    }
     match i {
-        0..=15 => {
-            let (r, g, b) = if light { LIGHT } else { DARK }[i as usize];
-            rgb(r, g, b)
-        }
         16..=231 => {
             let n = i - 16;
             let level = |v: u8| if v == 0 { 0 } else { 55 + v * 40 };

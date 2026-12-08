@@ -68,6 +68,8 @@ KULUBE_KERNEL, KULUBE_AGENT and KULUBE_HOME name the kernel, the agent and the d
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let rest = args.get(1..).unwrap_or(&[]);
+    // What follows a subcommand's own word, as in `image ls ARGS`.
+    let after = rest.get(1..).unwrap_or(&[]);
     if matches!(args.first().map(String::as_str), Some("help" | "--help" | "-h")) {
         println!("{USAGE}");
         return;
@@ -81,13 +83,11 @@ fn main() {
         Some("create") => docker::create(rest),
         Some("start") => docker::start(rest).map(|code| std::process::exit(code)),
         Some("ps") => listing::ps(rest),
-        Some("container") if rest.first().is_some_and(|w| w == "ls" || w == "list" || w == "ps") => {
-            listing::ps(&rest[1..])
-        }
+        Some("container") if rest.first().is_some_and(|w| w == "ls" || w == "list" || w == "ps") => listing::ps(after),
         Some("images") => listing::images(rest),
-        Some("image") if rest.first().is_some_and(|w| w == "ls" || w == "list") => listing::images(&rest[1..]),
+        Some("image") if rest.first().is_some_and(|w| w == "ls" || w == "list") => listing::images(after),
         Some("tag") => listing::tag(rest),
-        Some("image") if rest.first().map(String::as_str) == Some("tag") => listing::tag(&rest[1..]),
+        Some("image") if rest.first().map(String::as_str) == Some("tag") => listing::tag(after),
         Some("logs") => attach::logs(rest),
         Some("cp") => copy::cp(rest),
         Some("serve") => api::serve(rest),
@@ -101,8 +101,8 @@ fn main() {
         Some("reclaim") => docker::reclaim(rest),
         Some("machine-process") => daemon::run(rest.first().map(String::as_str).unwrap_or("")),
         Some("version") => docker::version(rest),
-        Some("image") if rest.first().map(String::as_str) == Some("inspect") => inspect(&rest[1..]),
-        Some("image") if rest.first().map(String::as_str) == Some("rm") => docker::rmi(&rest[1..]),
+        Some("image") if rest.first().map(String::as_str) == Some("inspect") => inspect(after),
+        Some("image") if rest.first().map(String::as_str) == Some("rm") => docker::rmi(after),
         Some("rmi") => docker::rmi(rest),
         Some("pull") => pull(rest),
         _ => {

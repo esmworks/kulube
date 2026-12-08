@@ -299,7 +299,8 @@ impl<R: BufRead> Read for Chunked<R> {
             }
         }
         let wanted = out.len().min(self.left);
-        let n = self.reader.read(&mut out[..wanted])?;
+        let window = out.get_mut(..wanted).unwrap_or_default();
+        let n = self.reader.read(window)?;
         if n == 0 {
             return Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "the body ended inside a chunk"));
         }
@@ -330,17 +331,11 @@ impl Demux {
     pub fn push(&mut self, bytes: &[u8]) -> Vec<(Kind, Vec<u8>)> {
         self.pending.extend_from_slice(bytes);
         let mut pieces = Vec::new();
-        loop {
-            if self.pending.len() < 8 {
-                break;
-            }
-            let length =
-                u32::from_be_bytes([self.pending[4], self.pending[5], self.pending[6], self.pending[7]]) as usize;
-            if self.pending.len() < 8 + length {
-                break;
-            }
-            let kind = if self.pending[0] == 2 { Kind::Err } else { Kind::Out };
-            pieces.push((kind, self.pending[8..8 + length].to_vec()));
+        while let Some((&[stream, _, _, _, l0, l1, l2, l3], body)) = self.pending.split_first_chunk::<8>() {
+            let length = u32::from_be_bytes([l0, l1, l2, l3]) as usize;
+            let Some(payload) = body.get(..length) else { break };
+            let kind = if stream == 2 { Kind::Err } else { Kind::Out };
+            pieces.push((kind, payload.to_vec()));
             self.pending.drain(..8 + length);
         }
         pieces

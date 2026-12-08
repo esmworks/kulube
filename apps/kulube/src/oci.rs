@@ -198,8 +198,9 @@ impl<'a> Client<'a> {
             if n == 0 {
                 break;
             }
-            hasher.update(&buf[..n]);
-            if let Err(e) = out.write_all(&buf[..n]) {
+            let data = buf.get(..n).context("a blob read returned more than its buffer")?;
+            hasher.update(data);
+            if let Err(e) = out.write_all(data) {
                 let _ = std::fs::remove_file(&partial);
                 return Err(e.into());
             }

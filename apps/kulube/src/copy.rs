@@ -59,7 +59,8 @@ pub fn extract(config: &Config, path: &str, input: &mut dyn Read) -> Result<()> 
             write_frame(&mut to, frame::STDIN_END, &[])?;
             break;
         }
-        write_frame(&mut to, frame::STDIN, &buf[..n])?;
+        let data = buf.get(..n).context("the input read more than its buffer")?;
+        write_frame(&mut to, frame::STDIN, data)?;
     }
     answer(&mut stream, &mut std::io::sink())
 }

@@ -78,14 +78,13 @@ fn read_records(path: &std::path::Path, offset: u64) -> Result<(Vec<Record>, u64
     file.read_to_end(&mut bytes)?;
     let mut records = Vec::new();
     let mut at = 0usize;
-    while bytes.len() - at >= 13 {
-        let kind = bytes[at];
-        let time_ns = u64::from_be_bytes(bytes[at + 1..at + 9].try_into().expect("eight bytes"));
-        let len = u32::from_be_bytes(bytes[at + 9..at + 13].try_into().expect("four bytes")) as usize;
-        if bytes.len() - at - 13 < len {
-            break;
-        }
-        records.push(Record { kind, time_ns, bytes: bytes[at + 13..at + 13 + len].to_vec() });
+    while let Some((&[kind, t0, t1, t2, t3, t4, t5, t6, t7, l0, l1, l2, l3], body)) =
+        bytes.get(at..).and_then(|rest| rest.split_first_chunk::<13>())
+    {
+        let time_ns = u64::from_be_bytes([t0, t1, t2, t3, t4, t5, t6, t7]);
+        let len = u32::from_be_bytes([l0, l1, l2, l3]) as usize;
+        let Some(payload) = body.get(..len) else { break };
+        records.push(Record { kind, time_ns, bytes: payload.to_vec() });
         at += 13 + len;
     }
     Ok((records, offset + at as u64))

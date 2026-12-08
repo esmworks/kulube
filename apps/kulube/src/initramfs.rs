@@ -2,7 +2,7 @@
 //! written here rather than with the system's `cpio` so that it can hold `/dev/console` and files owned by root, which
 //! only root could make on the host; without the console the kernel gives PID 1 no output.
 
-use std::io::{self, Write};
+use std::io;
 
 /// The file type bits of a mode.
 pub mod kind {
@@ -89,7 +89,7 @@ impl Archive {
         ];
         self.bytes.extend_from_slice(b"070701");
         for field in fields {
-            write!(self.bytes, "{field:08x}").expect("writing to a vector cannot fail");
+            self.bytes.extend_from_slice(format!("{field:08x}").as_bytes());
         }
         self.bytes.extend_from_slice(path.as_bytes());
         self.bytes.push(0);

@@ -64,11 +64,11 @@ fn renew(server: Ipv4Addr) -> io::Result<(Ipv4Addr, u32)> {
     let mut buf = [0u8; 1500];
     loop {
         let (n, _) = socket.recv_from(&mut buf)?;
-        let reply = &buf[..n];
-        if reply.len() < 240 || reply[0] != 2 || reply[4..8] != xid.to_be_bytes() {
+        let Some((header, rest)) = buf.get(..n).and_then(|reply| reply.split_at_checked(240)) else { continue };
+        if header.first() != Some(&2) || header.get(4..8) != Some(xid.to_be_bytes().as_slice()) {
             continue;
         }
-        let (kind, lease) = options(&reply[240..]);
+        let (kind, lease) = options(rest);
         return match kind {
             Some(ACK) => Ok((ip, lease.unwrap_or(RETRY.as_secs() as u32 * 2))),
             Some(NAK) => Err(io::Error::other(format!("the server refused {ip}"))),
@@ -91,14 +91,15 @@ fn mac() -> io::Result<[u8; 6]> {
 }
 
 fn request(xid: u32, ip: Ipv4Addr, mac: [u8; 6]) -> Vec<u8> {
-    let mut packet = vec![0u8; 240];
-    packet[0] = 1;
-    packet[1] = 1;
-    packet[2] = 6;
-    packet[4..8].copy_from_slice(&xid.to_be_bytes());
-    packet[12..16].copy_from_slice(&ip.octets());
-    packet[28..34].copy_from_slice(&mac);
-    packet[236..240].copy_from_slice(&[99, 130, 83, 99]);
+    let mut head = [0u8; 240];
+    head[0] = 1;
+    head[1] = 1;
+    head[2] = 6;
+    head[4..8].copy_from_slice(&xid.to_be_bytes());
+    head[12..16].copy_from_slice(&ip.octets());
+    head[28..34].copy_from_slice(&mac);
+    head[236..240].copy_from_slice(&[99, 130, 83, 99]);
+    let mut packet = head.to_vec();
     packet.extend_from_slice(&[53, 1, REQUEST]);
     packet.extend_from_slice(&[61, 7, 1]);
     packet.extend_from_slice(&mac);
@@ -116,13 +117,13 @@ fn options(mut rest: &[u8]) -> (Option<u8>, Option<u32>) {
             255 => break,
             _ => {
                 let Some((&len, tail)) = tail.split_first() else { break };
-                let Some(value) = tail.get(..len as usize) else { break };
+                let Some((value, after)) = tail.split_at_checked(len as usize) else { break };
                 match (code, value) {
                     (53, [k]) => kind = Some(*k),
                     (51, [a, b, c, d]) => lease = Some(u32::from_be_bytes([*a, *b, *c, *d])),
                     _ => {}
                 }
-                rest = &tail[len as usize..];
+                rest = after;
             }
         }
     }

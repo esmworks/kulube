@@ -69,7 +69,7 @@ pub fn spawn(machine: Arc<Machine>) {
 
 /// Gives the guest pages back from the balloon when its spare memory runs low.
 fn watch(machine: &Machine) -> Result<()> {
-    let mut held = HELD.lock().unwrap();
+    let mut held = HELD.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     if *held == 0 {
         return Ok(());
     }
@@ -97,7 +97,7 @@ pub fn round(machine: &Machine) -> Result<Option<u64>> {
         return Ok((freed >= WORTH).then_some(freed));
     }
     let (before, take) = {
-        let mut held = HELD.lock().unwrap();
+        let mut held = HELD.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         if guest.memory(false)?.load >= BUSY {
             return Ok(None);
         }

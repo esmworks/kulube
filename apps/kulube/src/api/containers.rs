@@ -506,7 +506,8 @@ pub fn pump(
                     }
                     Ok(n) => {
                         let mut to = to.lock().unwrap_or_else(|p| p.into_inner());
-                        if write_frame(&mut *to, frame::STDIN, &buf[..n]).is_err() {
+                        let Some(data) = buf.get(..n) else { return };
+                        if write_frame(&mut *to, frame::STDIN, data).is_err() {
                             return;
                         }
                     }
@@ -658,11 +659,12 @@ fn base64(bytes: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::new();
     for chunk in bytes.chunks(3) {
-        let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
-        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
+        let byte = |i: usize| u32::from(chunk.get(i).copied().unwrap_or(0));
+        let n = (byte(0) << 16) | (byte(1) << 8) | byte(2);
         for i in 0..4 {
             if i <= chunk.len() {
-                out.push(TABLE[(n >> (18 - 6 * i) & 63) as usize] as char);
+                // The index is masked to six bits, so it is inside the 64-entry table.
+                out.extend(TABLE.get((n >> (18 - 6 * i) & 63) as usize).map(|b| *b as char));
             } else {
                 out.push('=');
             }

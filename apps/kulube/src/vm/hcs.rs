@@ -155,9 +155,13 @@ impl Machine {
                 "DefaultConnectSecurityDescriptor": "D:P(A;;FA;;;SY)(A;;FA;;;BA)",
             } },
         });
-        if let Some(endpoint) = &endpoint {
-            devices["NetworkAdapters"] =
-                json!({ endpoint.id(): { "EndpointId": endpoint.id(), "MacAddress": endpoint.mac } });
+        if let Some(endpoint) = &endpoint
+            && let Some(fields) = devices.as_object_mut()
+        {
+            fields.insert(
+                "NetworkAdapters".to_string(),
+                json!({ endpoint.id(): { "EndpointId": endpoint.id(), "MacAddress": endpoint.mac } }),
+            );
         }
         let mut document = json!({
             "Owner": "kulube",
@@ -186,10 +190,14 @@ impl Machine {
         // A machine that runs machines of its own (KULUBE_NESTED=1) gets the processor's virtualization extensions.
         // Hyper-V gives them only to a machine whose memory is all its own, so such a machine has no overcommit and
         // no hints.
-        if nested() {
-            let topology = &mut document["VirtualMachine"]["ComputeTopology"];
-            topology["Processor"]["ExposeVirtualizationExtensions"] = json!(true);
-            topology["Memory"] = json!({ "SizeInMB": memory_mb });
+        if nested()
+            && let Some(topology) =
+                document.pointer_mut("/VirtualMachine/ComputeTopology").and_then(Value::as_object_mut)
+        {
+            if let Some(processor) = topology.get_mut("Processor").and_then(Value::as_object_mut) {
+                processor.insert("ExposeVirtualizationExtensions".to_string(), json!(true));
+            }
+            topology.insert("Memory".to_string(), json!({ "SizeInMB": memory_mb }));
         }
         // The hints let the guest hand the host the pages it frees (Linux reports them once the host offers the cold
         // discard hint); a Windows that does not know them refuses the whole document, and the machine is made without.
@@ -200,7 +208,9 @@ impl Machine {
             Ok(system) if nested() => (system, true),
             Ok(system) => (system, true),
             Err(first) => {
-                if let Some(memory) = document["VirtualMachine"]["ComputeTopology"]["Memory"].as_object_mut() {
+                if let Some(memory) =
+                    document.pointer_mut("/VirtualMachine/ComputeTopology/Memory").and_then(Value::as_object_mut)
+                {
                     memory.remove("EnableHotHint");
                     memory.remove("EnableColdDiscardHint");
                 }
@@ -233,8 +243,8 @@ impl Machine {
         call(|op| unsafe { HcsStartComputeSystem(self.system.0, op, &HSTRING::new()) })
             .map_err(|e| anyhow!("the machine did not start: {e}"))?;
         let properties = self.properties()?;
-        let runtime = properties["RuntimeId"].as_str().context("the machine has no runtime id")?;
-        *self.runtime_id.lock().unwrap() = Some(parse_guid(runtime)?);
+        let runtime = properties.get("RuntimeId").and_then(Value::as_str).context("the machine has no runtime id")?;
+        *self.runtime_id.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(parse_guid(runtime)?);
         let pipe = self.pipe.clone();
         std::thread::spawn(move || copy_console(&pipe));
         Ok(())
@@ -243,7 +253,11 @@ impl Machine {
     /// Connects to `port` of the guest; fails when nothing listens there yet.
     pub fn connect(&self, port: u32) -> Result<Stream> {
         start_winsock();
-        let vm_id = self.runtime_id.lock().unwrap().context("the machine is not started")?;
+        let vm_id = self
+            .runtime_id
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .context("the machine is not started")?;
         let address = SockaddrHv { family: AF_HYPERV, reserved: 0, vm_id, service_id: vsock_service(port) };
         unsafe {
             let sock = socket(i32::from(AF_HYPERV), SOCK_STREAM, HV_PROTOCOL_RAW)
@@ -292,7 +306,7 @@ impl Machine {
         if self.stopped.load(Ordering::SeqCst) {
             return false;
         }
-        let on = self.properties().is_ok_and(|p| p["State"].as_str() == Some("Running"));
+        let on = self.properties().is_ok_and(|p| p.get("State").and_then(Value::as_str) == Some("Running"));
         if !on {
             self.stopped.store(true, Ordering::SeqCst);
         }
@@ -306,7 +320,9 @@ impl Machine {
         }
         match call(|op| unsafe { HcsTerminateComputeSystem(self.system.0, op, &HSTRING::new()) }) {
             Ok(_) => Ok(()),
-            Err(_) if !self.properties().is_ok_and(|p| p["State"].as_str() == Some("Running")) => Ok(()),
+            Err(_) if !self.properties().is_ok_and(|p| p.get("State").and_then(Value::as_str) == Some("Running")) => {
+                Ok(())
+            }
             Err(e) => Err(anyhow!("the machine {} did not stop: {e}", self.id)),
         }
     }
@@ -380,7 +396,9 @@ fn call(start: impl FnOnce(HCS_OPERATION) -> windows::core::Result<()>) -> std::
 fn described(error: &windows::core::Error, document: &str) -> String {
     let detail = serde_json::from_str::<Value>(document)
         .ok()
-        .and_then(|d| d["ErrorMessage"].as_str().or(d["Error"].as_str()).map(str::to_string))
+        .and_then(|d| {
+            d.get("ErrorMessage").and_then(Value::as_str).or(d.get("Error").and_then(Value::as_str)).map(str::to_string)
+        })
         .unwrap_or_else(|| document.to_string());
     format!("{} {detail}", told(error)).trim().to_string()
 }
@@ -399,7 +417,9 @@ fn copy_console(pipe: &str) {
                 match console.read(&mut buf) {
                     Ok(0) | Err(_) => return,
                     Ok(n) => {
-                        let _ = std::io::Write::write_all(&mut std::io::stderr(), &buf[..n]);
+                        if let Some(read) = buf.get(..n) {
+                            let _ = std::io::Write::write_all(&mut std::io::stderr(), read);
+                        }
                     }
                 }
             }

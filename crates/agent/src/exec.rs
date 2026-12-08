@@ -39,7 +39,7 @@ pub fn handle(stream: File) -> io::Result<()> {
         Request::Extract { path } => crate::files::extract(&path, reader, writer),
         Request::Memory { drop_caches } => {
             let report = crate::memory::report(drop_caches);
-            let mut w = writer.lock().unwrap();
+            let mut w = writer.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             match report {
                 Ok(text) => {
                     write_frame(&mut *w, frame::STDOUT, &text)?;
@@ -50,7 +50,7 @@ pub fn handle(stream: File) -> io::Result<()> {
         }
         Request::Shutdown { grace_secs } => {
             let done = crate::lifecycle::shutdown(Duration::from_secs(grace_secs.into()));
-            let mut w = writer.lock().unwrap();
+            let mut w = writer.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             match done {
                 Ok(()) => write_frame(&mut *w, frame::EXIT, &0i32.to_be_bytes()),
                 Err(e) => write_frame(&mut *w, frame::FAILED, e.to_string().as_bytes()),
@@ -72,11 +72,11 @@ pub struct Started {
 /// Starts the process `exec` describes: its arguments, exactly its environment, its folder, in a process group of its
 /// own (a session of its own with a terminal) so that it can be ended with everything it starts.
 pub fn spawn(exec: &Exec) -> io::Result<Started> {
-    let Some(program) = exec.argv.first() else {
+    let Some((program, args)) = exec.argv.split_first() else {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "no command"));
     };
     let mut command = Command::new(program);
-    command.args(&exec.argv[1..]).env_clear().current_dir(if exec.cwd.is_empty() { "/" } else { &exec.cwd });
+    command.args(args).env_clear().current_dir(if exec.cwd.is_empty() { "/" } else { &exec.cwd });
     for pair in &exec.env {
         if let Some((name, value)) = pair.split_once('=') {
             command.env(name, value);
@@ -134,9 +134,9 @@ pub fn feed(
                 }
                 Ok(Some((frame::STDIN_END, _))) => input = None,
                 Ok(Some((frame::RESIZE, size))) if size.len() == 4 => {
-                    if let Some(terminal) = &terminal {
-                        let rows = u16::from_be_bytes([size[0], size[1]]);
-                        let cols = u16::from_be_bytes([size[2], size[3]]);
+                    if let (Some(terminal), &[r0, r1, c0, c1]) = (&terminal, size.as_slice()) {
+                        let rows = u16::from_be_bytes([r0, r1]);
+                        let cols = u16::from_be_bytes([c0, c1]);
                         crate::pty::resize(terminal, rows, cols);
                     }
                 }
@@ -163,8 +163,11 @@ pub fn pump(outputs: Vec<(Box<dyn Read + Send>, u8)>, writer: &Writer) -> (Recei
                 if n == 0 {
                     break;
                 }
+                let Some(data) = buf.get(..n) else { break };
                 if heard {
-                    heard = write_frame(&mut *writer.lock().unwrap(), kind, &buf[..n]).is_ok();
+                    heard =
+                        write_frame(&mut *writer.lock().unwrap_or_else(std::sync::PoisonError::into_inner), kind, data)
+                            .is_ok();
                 }
             }
             let _ = drained_tx.send(());
@@ -187,7 +190,13 @@ pub fn drain(drained: &Receiver<()>, count: usize) {
 fn run(exec: Exec, reader: File, writer: Writer) -> io::Result<()> {
     let started = match spawn(&exec) {
         Ok(started) => started,
-        Err(e) => return write_frame(&mut *writer.lock().unwrap(), frame::FAILED, e.to_string().as_bytes()),
+        Err(e) => {
+            return write_frame(
+                &mut *writer.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
+                frame::FAILED,
+                e.to_string().as_bytes(),
+            );
+        }
     };
     let Started { child, exited, input, outputs, terminal } = started;
 
@@ -207,5 +216,9 @@ fn run(exec: Exec, reader: File, writer: Writer) -> io::Result<()> {
     ended.store(true, Ordering::SeqCst);
     drain(&drained, count);
     let code = reaper::exit_code(status);
-    write_frame(&mut *writer.lock().unwrap(), frame::EXIT, &code.to_be_bytes())
+    write_frame(
+        &mut *writer.lock().unwrap_or_else(std::sync::PoisonError::into_inner),
+        frame::EXIT,
+        &code.to_be_bytes(),
+    )
 }

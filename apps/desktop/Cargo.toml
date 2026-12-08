@@ -46,3 +46,17 @@ opt-level = 3
 opt-level = 3
 [profile.dev.package.parley_engine]
 opt-level = 3
+
+[workspace.lints.clippy]
+# A panic ends the whole program, so production code handles the case instead: an `unwrap` or `expect` on a value that
+# turned out missing, a `panic!` or `todo!`, an index past the end. Tests may do all of these (clippy.toml), since a
+# panic there is a failed test. A lock held across an `.await` can stall every task waiting on it.
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+indexing_slicing = "deny"
+await_holding_lock = "deny"
+
+[lints]
+workspace = true

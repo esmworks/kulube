@@ -152,7 +152,8 @@ pub fn size(bytes: u64) -> String {
     } else {
         2
     };
-    format!("{value:.digits$}{}", UNITS[unit])
+    // The loop stops inside the table; the largest unit is the fallback that cannot be reached.
+    format!("{value:.digits$}{}", UNITS.get(unit).copied().unwrap_or("TB"))
 }
 
 /// How long ago a time was, in docker's words ("About a minute ago", "3 days ago").
