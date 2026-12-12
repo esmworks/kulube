@@ -18,5 +18,5 @@ What each system needs (the virtualization entitlement on macOS, Hyper-V's Virtu
 administrator or a member of Hyper-V Administrators on Windows, QEMU and KVM on Linux) is in the
 [README](https://github.com/esmworks/kulube#readme).
 
-Apache License 2.0. The kernel is under the GNU GPL version 2; its source and configuration are named in each
-release.
+MIT License. The kernel is under the GNU GPL version 2 and its configuration under the Apache License 2.0; its source
+and configuration are named in each release.

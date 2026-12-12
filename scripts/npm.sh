@@ -36,7 +36,7 @@ package = {
     "name": name,
     "version": version,
     "description": f"The kulube program for {os_} on {cpu}, with the agent and the Linux kernel its machines start",
-    "license": "Apache-2.0 AND GPL-2.0-only",
+    "license": "MIT AND Apache-2.0 AND GPL-2.0-only",
     "repository": {"type": "git", "url": "git+https://github.com/esmworks/kulube.git"},
     "homepage": "https://github.com/esmworks/kulube#readme",
     "os": [os_],
@@ -50,9 +50,9 @@ with open(f"{dir}/package.json", "w") as f:
 with open(f"{dir}/README.md", "w") as f:
     f.write(f"# {name}\n\nThe kulube program for {os_} on {cpu}. Install `kulube`, which installs this package on a "
             "computer it fits and runs it: <https://www.npmjs.com/package/kulube>.\n\nThe program and the agent are "
-            "under the Apache License 2.0; the kernel (`bin/kulube-kernel`, configured by `kulube-kernel.config`) "
-            "is under the GNU GPL version 2, and its source is named in the release on "
-            "<https://github.com/esmworks/kulube/releases>.\n")
+            "under the MIT License. The kernel (`bin/kulube-kernel`) is under the GNU GPL version 2, and its source "
+            "is named in the release on <https://github.com/esmworks/kulube/releases>; its configuration "
+            "(`kulube-kernel.config`) is under the Apache License 2.0.\n")
 EOF
     names="$names @kulube/$os-$cpu"
 done

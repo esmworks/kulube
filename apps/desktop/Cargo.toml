@@ -3,7 +3,7 @@ name = "kulube-desktop"
 description = "The kulube desktop app: the containers of a kulube engine, their logs and controls"
 version = "0.2.0"
 edition = "2024"
-license = "Apache-2.0"
+license = "MIT"
 publish = false
 
 # A workspace of its own: Rune's crates take the patch block below, which the engine and the agent must not.

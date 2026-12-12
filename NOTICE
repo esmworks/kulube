@@ -1,9 +1,13 @@
 kulube
-Copyright 2026 Esmworks
+Copyright (c) 2026 Esmworks
+
+kulube is licensed under the MIT License (see LICENSE).
 
 kernel/config began as the configuration of the Linux kernel that Apple's
-containerization project builds for its virtual machines (Apache License 2.0),
-read from that kernel's /proc/config.gz, with debugging information turned off.
+containerization project builds for its virtual machines, read from that
+kernel's /proc/config.gz, with debugging information turned off. That file
+stays under the Apache License 2.0, whose text is in
+scripts/apache-license-2.0.txt and, in a release, in THIRD_PARTY_LICENSES.
 
 The Linux kernel that kernel/make.sh builds is licensed under the GNU General
 Public License version 2. Its source is the kernel.org release named in

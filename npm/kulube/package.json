@@ -2,7 +2,7 @@
   "name": "kulube",
   "version": "0.0.0",
   "description": "Runs each container in a Linux virtual machine of its own, on macOS, Windows and Linux, and speaks docker's commands and Engine API",
-  "license": "Apache-2.0",
+  "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/esmworks/kulube.git"

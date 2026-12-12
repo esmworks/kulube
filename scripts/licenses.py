@@ -9,9 +9,10 @@ a workspace of its own: `--in apps/desktop aarch64-apple-darwin` adds the crates
 Each license text a crate carries (LICENSE*, LICENCE*, COPYING*, NOTICE*, UNLICENSE) is written once, after the list
 of crates that carry it. A crate published without a text takes the one at the root of the git repository it is
 taken from, or the one kept in scripts/licenses/ under its repository's name, copied from that repository. Failing
-that, a crate offered under the Apache License 2.0 is taken under it; its text is kulube's own LICENSE, which the
-archive carries. Any other crate without a text is an error, since shipping its code without one would break its
-license.
+that, a crate offered under the Apache License 2.0 is taken under it. The Apache License's text is always written,
+kept in scripts/apache-license-2.0.txt, since kulube's own license is MIT and the kernel configuration that ships
+with it began under Apache 2.0 (see NOTICE). Any other crate without a text is an error, since shipping its code
+without one would break its license.
 """
 
 import hashlib
@@ -23,6 +24,7 @@ import sys
 DEFAULT_TARGETS = ["aarch64-apple-darwin", "aarch64-unknown-linux-musl"]
 NAMES = ("LICENSE", "LICENCE", "COPYING", "NOTICE", "UNLICENSE")
 KEPT = pathlib.Path(__file__).parent / "licenses"
+APACHE = pathlib.Path(__file__).parent / "apache-license-2.0.txt"
 
 
 def shipped(target, folder=None):
@@ -94,16 +96,17 @@ def main():
     if missing:
         sys.exit("no license text in: " + ", ".join(missing))
     parts = ["Third-party software shipped with kulube\n", "=" * 39 + "\n\n"]
-    if apache:
-        parts.append(
-            "\n".join(apache)
-            + "\n\nUsed under the Apache License 2.0; its text is the LICENSE file beside this one.\n\n"
-            + "-" * 80 + "\n\n"
-        )
+    # The kernel configuration began under Apache 2.0 (NOTICE), so its text goes in even when no crate needs it.
+    parts.append(
+        "\n".join(["kulube-kernel.config (see NOTICE)"] + apache)
+        + "\n\nUsed under the Apache License 2.0:\n\n"
+        + APACHE.read_text().strip()
+        + "\n\n" + "-" * 80 + "\n\n"
+    )
     for digest, text in sorted(texts.items(), key=lambda item: carriers[item[0]][0]):
         parts.append("\n".join(carriers[digest]) + "\n\n" + text + "\n\n" + "-" * 80 + "\n\n")
     pathlib.Path(sys.argv[1]).write_text("".join(parts))
-    print(f"{len(crates)} crates, {len(texts)} license texts, {len(apache)} under kulube's Apache-2.0 text")
+    print(f"{len(crates)} crates, {len(texts)} license texts, {len(apache)} under the Apache-2.0 text")
 
 
 main()

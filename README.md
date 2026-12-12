@@ -153,6 +153,6 @@ where programs that use kulube in place of docker look for it when it is not on 
 
 ## License
 
-Apache License 2.0. The kernel is under the GNU GPL version 2; see `NOTICE`.
+MIT License. The kernel is under the GNU GPL version 2, and its configuration under the Apache License 2.0; see `NOTICE`.
 
 Docker is a trademark of Docker, Inc. kulube is not affiliated with or endorsed by Docker, Inc.
