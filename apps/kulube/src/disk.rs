@@ -3,7 +3,6 @@
 //! disks and refuses sparse files, so on Windows a disk is a dynamic VHDX that grows as it is written, and a copy is a
 //! differencing disk: a child that holds only what comes to differ from its parent, which must then stay where it is.
 
-#[cfg(not(windows))]
 use anyhow::Result;
 use std::path::{Path, PathBuf};
 
