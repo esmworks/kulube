@@ -115,7 +115,7 @@ A snapshot is a copy of a container's root disk, taken running or not. Its volum
 | `GET /containers/{id}/snapshots` | Lists them |
 | `POST /containers/{id}/snapshots` (`{"Name": "..."}`) | Takes one |
 | `POST /containers/{id}/snapshots/{name}/restore` | Puts a stopped container back to one |
-| `DELETE` | Removes one |
+| `DELETE /containers/{id}/snapshots/{name}` | Removes one |
 
 On Windows the container must be stopped to take one.
 
