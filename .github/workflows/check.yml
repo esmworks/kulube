@@ -25,6 +25,17 @@ jobs:
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --check -p kulube -p kulube-protocol
+      # The CLAUDE.md rules a check can hold: no file past about 1000 lines of code grows, and objc2 stays in the
+      # virtual machine module. They read the sources only, so one system is enough.
+      - name: File sizes
+        if: runner.os == 'Linux'
+        run: python3 scripts/file_sizes.py
+      - name: objc2 stays in the virtual machine module
+        if: runner.os == 'Linux'
+        run: |
+          if grep -rl --include='*.rs' 'objc2' apps crates | grep -v '^apps/kulube/src/vm/'; then
+            echo "objc2 is used outside apps/kulube/src/vm/ (CLAUDE.md, Rules)"; exit 1
+          fi
       - run: cargo clippy -p kulube --all-targets -- -D warnings
       - run: cargo test -p kulube -p kulube-protocol
 
